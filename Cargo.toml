@@ -1,6 +1,9 @@
 [workspace]
 resolver = "2"
 members = ["crates/helio-core", "crates/helio-bench"]
+# The Tauri shell has its own lockfile and system dependencies; it must not be
+# pulled into `cargo test --workspace` (Linux CI has no webkit2gtk installed).
+exclude = ["apps/desktop/src-tauri"]
 
 [workspace.package]
 version = "0.1.0"

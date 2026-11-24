@@ -277,6 +277,10 @@ starts.
 
 ### Editor
 
+> **Superseded for desktop (Nov 2026):** the locked decision is one Tauri app
+> with a TypeScript UI on macOS, Windows and Linux, so all three use CodeMirror 6.
+> Native text now applies only to the future iOS shell.
+
 - macOS/iOS: native text with attributed styling for v1; a CodeMirror-class live
   preview is a later upgrade if native can't match.
 - Android: Compose text field with the same block model.

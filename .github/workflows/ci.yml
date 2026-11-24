@@ -34,6 +34,31 @@ jobs:
       - name: Tests
         run: cargo test --workspace
 
+  app-check:
+    name: desktop app (check)
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "apps/desktop/src-tauri -> target"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - name: Install frontend deps
+        working-directory: apps/desktop
+        run: npm ci
+      - name: Build frontend
+        working-directory: apps/desktop
+        run: npm run build
+      - name: Check Tauri crate
+        working-directory: apps/desktop/src-tauri
+        run: cargo check
+
   bench-smoke:
     name: bench smoke (1k)
     runs-on: macos-latest

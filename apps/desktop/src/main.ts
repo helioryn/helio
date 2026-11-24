@@ -1,0 +1,968 @@
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import type { UnlistenFn } from "@tauri-apps/api/event";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import {
+  api,
+  type Link,
+  type NoteContent,
+  type NoteMeta,
+  type SearchHit,
+  type Stats,
+  type VaultInfo,
+} from "./api";
+import { NoteEditor } from "./editor";
+import "./styles.css";
+
+/* --------------------------------------------------------------- helpers */
+
+function h<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  className?: string,
+  text?: string,
+): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function ref<T extends HTMLElement>(root: ParentNode, name: string): T {
+  const node = root.querySelector<T>(`[data-ref="${name}"]`);
+  if (!node) throw new Error(`missing element: ${name}`);
+  return node;
+}
+
+function message(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function folderOf(path: string): string {
+  const cut = path.lastIndexOf("/");
+  return cut === -1 ? "" : path.slice(0, cut);
+}
+
+function formatNumber(n: number): string {
+  return n.toLocaleString("en-US");
+}
+
+/** Escapes everything, then restores only the mark tags the index emits. */
+function snippetHtml(snippet: string): string {
+  return snippet
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/&lt;mark&gt;/g, "<mark>")
+    .replace(/&lt;\/mark&gt;/g, "</mark>");
+}
+
+/* ----------------------------------------------------------------- state */
+
+interface Shell {
+  root: HTMLElement;
+  vaultName: HTMLElement;
+  search: HTMLInputElement;
+  list: HTMLElement;
+  results: HTMLElement;
+  sidebarStatus: HTMLElement;
+  title: HTMLElement;
+  path: HTMLElement;
+  words: HTMLElement;
+  saveState: HTMLElement;
+  editorHost: HTMLElement;
+  emptyState: HTMLElement;
+  backlinks: HTMLElement;
+  outgoing: HTMLElement;
+  stats: HTMLElement;
+  palette: HTMLElement;
+  paletteInput: HTMLInputElement;
+  paletteList: HTMLElement;
+  progress: HTMLElement;
+  progressFill: HTMLElement;
+  progressLabel: HTMLElement;
+}
+
+const appRoot = document.getElementById("app")!;
+const toastHost = document.getElementById("toasts")!;
+
+let info: VaultInfo | null = null;
+let shell: Shell | null = null;
+let editor: NoteEditor | null = null;
+
+let notes: NoteMeta[] = [];
+let byPath = new Map<string, NoteMeta>();
+let byTitle = new Map<string, NoteMeta>();
+let current: NoteContent | null = null;
+let openSequence = 0;
+let lineEnding = "\n";
+
+let dirty = false;
+let lastSavedAt = 0;
+let saveTimer: number | undefined;
+let searchTimer: number | undefined;
+let vaultTimer: number | undefined;
+let pendingVaultPaths = new Set<string>();
+
+let hits: SearchHit[] = [];
+let query = "";
+
+let paletteMode: "open" | "new" = "open";
+let paletteItems: NoteMeta[] = [];
+let paletteIndex = 0;
+
+let splashFill: HTMLElement | null = null;
+let splashLabel: HTMLElement | null = null;
+
+let unlistenVault: UnlistenFn | null = null;
+
+/* ------------------------------------------------------------------ boot */
+
+async function boot(): Promise<void> {
+  window.addEventListener("error", (event) => {
+    toast(event.message);
+  });
+  window.addEventListener("unhandledrejection", (event) => {
+    toast(message(event.reason));
+  });
+
+  await api.onIndexProgress((p) => {
+    if (!splashFill) return;
+    const pct = p.total > 0 ? Math.round((p.done / p.total) * 100) : 0;
+    splashFill.style.width = `${pct}%`;
+    if (splashLabel) {
+      splashLabel.textContent =
+        p.total > 0
+          ? `${p.stage} · ${formatNumber(p.done)} / ${formatNumber(p.total)}`
+          : p.stage;
+    }
+  });
+
+  const win = getCurrentWindow();
+  await win.onCloseRequested((event) => {
+    if (!dirty) return;
+    event.preventDefault();
+    void (async () => {
+      await saveNow();
+      if (!dirty) await win.destroy();
+    })();
+  });
+
+  bindGlobalKeys();
+
+  showSplash("Opening your vault…");
+  try {
+    const existing = await api.restoreVault();
+    if (existing) {
+      await enterVault(existing);
+      return;
+    }
+  } catch (error) {
+    console.warn("restore failed", error);
+  }
+  renderWelcome();
+}
+
+/* --------------------------------------------------------- open / welcome */
+
+function showSplash(label: string): void {
+  appRoot.innerHTML = `
+    <div class="splash">
+      <div class="splash-inner">
+        <div class="logo-mark small">H</div>
+        <div class="splash-label"></div>
+        <div class="progress-track"><div class="progress-fill" data-ref="fill"></div></div>
+        <div class="splash-sub" data-ref="label"></div>
+      </div>
+    </div>`;
+  const labelEl = appRoot.querySelector<HTMLElement>(".splash-label");
+  if (labelEl) labelEl.textContent = label;
+  splashFill = ref(appRoot, "fill");
+  splashLabel = ref(appRoot, "label");
+}
+
+function renderWelcome(error?: string): void {
+  splashFill = null;
+  splashLabel = null;
+  editor?.destroy();
+  editor = null;
+  shell = null;
+  info = null;
+
+  appRoot.innerHTML = `
+    <div class="welcome">
+      <div class="welcome-card">
+        <div class="logo-mark">H</div>
+        <h1>Helio</h1>
+        <p class="tagline">Your notes. Your files. No trust required.</p>
+        <div class="welcome-actions">
+          <button class="btn primary" data-welcome="pick">Choose a vault</button>
+          <button class="btn" data-welcome="sample">Create a sample vault</button>
+        </div>
+        <p class="hint" data-welcome="hint"></p>
+      </div>
+    </div>`;
+
+  const hint = appRoot.querySelector<HTMLElement>('[data-welcome="hint"]');
+  if (hint) {
+    hint.textContent = error
+      ? `Could not open: ${error}`
+      : "Plain Markdown in a folder you own. Nothing leaves this machine.";
+  }
+  appRoot
+    .querySelector('[data-welcome="pick"]')
+    ?.addEventListener("click", () => void pickVault());
+  appRoot
+    .querySelector('[data-welcome="sample"]')
+    ?.addEventListener("click", () => void startOpen(null, true));
+}
+
+async function pickVault(): Promise<void> {
+  try {
+    const picked = await openDialog({
+      directory: true,
+      multiple: false,
+      title: "Choose a vault folder",
+    });
+    if (typeof picked === "string" && picked.length > 0) {
+      await startOpen(picked, false);
+    }
+  } catch (error) {
+    toast(message(error));
+  }
+}
+
+async function startOpen(path: string | null, sample: boolean): Promise<void> {
+  showSplash(sample ? "Creating your sample vault…" : "Opening vault…");
+  try {
+    const next = sample ? await api.createSampleVault() : await api.openVault(path!);
+    await enterVault(next);
+  } catch (error) {
+    renderWelcome(message(error));
+    toast(message(error));
+  }
+}
+
+async function enterVault(next: VaultInfo): Promise<void> {
+  info = next;
+  notes = [...next.notes];
+  byPath = new Map(notes.map((n) => [n.path, n]));
+  byTitle = new Map(notes.map((n) => [n.title.toLowerCase(), n]));
+  hits = [];
+  query = "";
+
+  renderShell();
+
+  if (!unlistenVault) {
+    unlistenVault = await api.onVaultChanged(onVaultChanged);
+  }
+
+  const last = localStorage.getItem(lastKey());
+  const start =
+    (last && byPath.has(last) ? last : undefined) ?? preferredStart();
+  if (start) {
+    await openNote(start, { focus: false });
+  } else {
+    setEmpty(true);
+  }
+  renderList();
+  renderStats(next.stats, next.open_ms, next.parsed, next.stats_partial);
+  if (next.stats_partial) void refreshStats();
+}
+
+function lastKey(): string {
+  return `helio:last:${info?.root ?? ""}`;
+}
+
+function preferredStart(): string | undefined {
+  const welcome = notes.find((n) => n.path.toLowerCase().endsWith("welcome.md"));
+  return (welcome ?? notes[0])?.path;
+}
+
+/* ---------------------------------------------------------------- shell */
+
+function shellTemplate(): string {
+  return `
+  <div class="app">
+    <aside class="sidebar">
+      <div class="vault-head">
+        <div class="vault-title"><span class="dot"></span><span data-ref="vaultName"></span></div>
+        <button class="ghost-btn" data-action="pick-vault">Switch</button>
+      </div>
+      <div class="search-wrap">
+        <input data-ref="search" class="search" type="text" placeholder="Search notes…" spellcheck="false" />
+        <kbd>⌘⇧F</kbd>
+      </div>
+      <div class="scroll">
+        <div class="results" data-ref="results"></div>
+        <div class="note-list" data-ref="list"></div>
+      </div>
+      <div class="sidebar-foot">
+        <span data-ref="sidebarStatus"></span>
+        <button class="ghost-btn" data-action="new-note">New note</button>
+      </div>
+    </aside>
+
+    <main class="editor-pane">
+      <header class="note-head">
+        <div class="note-titles">
+          <div class="note-title" data-ref="title">No note open</div>
+          <div class="note-path" data-ref="path"></div>
+        </div>
+        <span class="save-state" data-ref="saveState">Ready</span>
+      </header>
+      <div class="progress" data-ref="progress" hidden>
+        <div class="progress-track"><div class="progress-fill" data-ref="progressFill"></div></div>
+        <span data-ref="progressLabel"></span>
+      </div>
+      <div class="editor-host" data-ref="editorHost"></div>
+      <div class="empty-state" data-ref="emptyState" hidden>
+        <div>
+          <h2>No note open</h2>
+          <p>Pick a note on the left, or press <kbd>⌘K</kbd>.</p>
+        </div>
+      </div>
+      <footer class="statusbar">
+        <span data-ref="words">—</span>
+        <span class="spacer"></span>
+        <span class="muted">Plain Markdown · saved to disk</span>
+      </footer>
+    </main>
+
+    <aside class="rail">
+      <section>
+        <h3>Backlinks</h3>
+        <div class="rail-list" data-ref="backlinks"></div>
+      </section>
+      <section>
+        <h3>Links</h3>
+        <div class="rail-list" data-ref="outgoing"></div>
+      </section>
+      <section>
+        <h3>Vault</h3>
+        <div class="stats" data-ref="stats"></div>
+      </section>
+    </aside>
+  </div>
+
+  <div class="palette" data-ref="palette" hidden>
+    <div class="palette-box">
+      <input data-ref="paletteInput" class="palette-input" type="text" spellcheck="false" autocomplete="off" />
+      <div class="palette-list" data-ref="paletteList"></div>
+      <div class="palette-foot"><kbd>↑</kbd><kbd>↓</kbd> move <kbd>↵</kbd> open <kbd>esc</kbd> close</div>
+    </div>
+  </div>`;
+}
+
+function renderShell(): void {
+  editor?.destroy();
+  editor = null;
+  splashFill = null;
+  splashLabel = null;
+
+  appRoot.innerHTML = shellTemplate();
+  const root = appRoot.firstElementChild as HTMLElement;
+  shell = {
+    root,
+    vaultName: ref(root, "vaultName"),
+    search: ref(root, "search"),
+    list: ref(root, "list"),
+    results: ref(root, "results"),
+    sidebarStatus: ref(root, "sidebarStatus"),
+    title: ref(root, "title"),
+    path: ref(root, "path"),
+    words: ref(root, "words"),
+    saveState: ref(root, "saveState"),
+    editorHost: ref(root, "editorHost"),
+    emptyState: ref(root, "emptyState"),
+    backlinks: ref(root, "backlinks"),
+    outgoing: ref(root, "outgoing"),
+    stats: ref(root, "stats"),
+    palette: ref(root, "palette"),
+    paletteInput: ref(root, "paletteInput"),
+    paletteList: ref(root, "paletteList"),
+    progress: ref(root, "progress"),
+    progressFill: ref(root, "progressFill"),
+    progressLabel: ref(root, "progressLabel"),
+  };
+
+  shell.vaultName.textContent = info?.name ?? "Helio";
+  editor = new NoteEditor(shell.editorHost, onEditorChange);
+  shell.emptyState.hidden = true;
+
+  shell.search.addEventListener("input", () => {
+    query = shell!.search.value;
+    renderList();
+    scheduleSearch();
+  });
+  shell.search.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      shell!.search.value = "";
+      query = "";
+      hits = [];
+      renderHits();
+      renderList();
+      shell!.search.blur();
+    }
+  });
+
+  root.addEventListener("click", (event) => {
+    const target = (event.target as HTMLElement).closest<HTMLElement>("[data-action]");
+    if (!target) return;
+    switch (target.dataset.action) {
+      case "pick-vault":
+        void pickVault();
+        break;
+      case "new-note":
+        openPalette("new");
+        break;
+    }
+  });
+
+  shell.palette.addEventListener("mousedown", (event) => {
+    if (event.target === shell!.palette) closePalette();
+  });
+  shell.paletteInput.addEventListener("input", renderPalette);
+  shell.paletteInput.addEventListener("keydown", onPaletteKey);
+
+  renderList();
+  renderHits();
+}
+
+/* --------------------------------------------------------------- sidebar */
+
+function scheduleSearch(): void {
+  window.clearTimeout(searchTimer);
+  if (query.trim().length < 2) {
+    hits = [];
+    renderHits();
+    return;
+  }
+  searchTimer = window.setTimeout(() => {
+    void (async () => {
+      try {
+        hits = await api.search(query.trim(), null, 40);
+      } catch {
+        hits = [];
+      }
+      renderHits();
+    })();
+  }, 140);
+}
+
+function renderList(): void {
+  if (!shell) return;
+  const needle = query.trim().toLowerCase();
+  const filtered = needle
+    ? notes.filter(
+        (n) =>
+          n.title.toLowerCase().includes(needle) ||
+          n.path.toLowerCase().includes(needle),
+      )
+    : notes;
+  const shown = filtered.slice(0, 300);
+  shell.list.replaceChildren(...shown.map(noteButton));
+  shell.sidebarStatus.textContent = needle
+    ? `${formatNumber(filtered.length)} match${filtered.length === 1 ? "" : "es"}`
+    : `${formatNumber(notes.length)} notes`;
+}
+
+function noteButton(meta: NoteMeta): HTMLButtonElement {
+  const button = h("button", "note-item");
+  button.type = "button";
+  button.dataset.path = meta.path;
+  if (current?.path === meta.path) button.classList.add("active");
+  button.append(h("span", "note-item-title", meta.title));
+  const folder = folderOf(meta.path);
+  if (folder) button.append(h("span", "note-item-path", folder));
+  button.addEventListener("click", () => void openNote(meta.path));
+  return button;
+}
+
+function renderHits(): void {
+  if (!shell) return;
+  if (hits.length === 0) {
+    shell.results.replaceChildren();
+    return;
+  }
+  const nodes: HTMLElement[] = [h("div", "section-label", "In content")];
+  for (const hit of hits.slice(0, 20)) {
+    const row = h("button", "hit");
+    row.type = "button";
+    row.append(h("span", "hit-title", hit.title));
+    const snippet = h("span", "hit-snippet");
+    snippet.innerHTML = snippetHtml(hit.snippet);
+    row.append(snippet);
+    row.addEventListener("click", () => void openNote(hit.path));
+    nodes.push(row);
+  }
+  shell.results.replaceChildren(...nodes);
+}
+
+/* ----------------------------------------------------------------- notes */
+
+async function openNote(path: string, opts: { focus?: boolean } = {}): Promise<void> {
+  if (!info || !editor) return;
+  if (dirty) await saveNow();
+  const sequence = ++openSequence;
+  try {
+    const content = await api.readNote(path);
+    // A slower read must not overwrite a note the user has already moved past.
+    if (sequence !== openSequence) return;
+    current = content;
+    // Keep CRLF vaults as CRLF. CodeMirror works in LF internally.
+    lineEnding = content.contents.includes("\r\n") ? "\r\n" : "\n";
+    editor.setValue(content.contents);
+    dirty = false;
+    lastSavedAt = Date.now();
+
+    if (shell) {
+      shell.title.textContent = content.title;
+      shell.path.textContent = content.path;
+      shell.emptyState.hidden = true;
+      shell.editorHost.style.display = "";
+      setWords(content.words);
+      setSaveState("Saved");
+    }
+    document.title = `${content.title} — Helio`;
+    localStorage.setItem(lastKey(), path);
+
+    renderList();
+    renderHits();
+    void loadRail(content.path);
+    if (opts.focus !== false) editor.focus();
+  } catch (error) {
+    toast(`Could not open ${path}: ${message(error)}`);
+  }
+}
+
+function setEmpty(empty: boolean): void {
+  if (!shell) return;
+  shell.emptyState.hidden = !empty;
+  shell.editorHost.style.display = empty ? "none" : "";
+  if (empty) {
+    shell.title.textContent = "No note open";
+    shell.path.textContent = "";
+    shell.words.textContent = "—";
+    shell.backlinks.replaceChildren();
+    shell.outgoing.replaceChildren();
+  }
+}
+
+function onEditorChange(): void {
+  if (!current) return;
+  dirty = true;
+  setSaveState("Unsaved");
+  window.clearTimeout(saveTimer);
+  saveTimer = window.setTimeout(() => void saveNow(), 500);
+}
+
+async function saveNow(): Promise<void> {
+  if (!current || !editor || !dirty) return;
+  const path = current.path;
+  const text =
+    lineEnding === "\r\n" ? editor.value.replace(/\n/g, "\r\n") : editor.value;
+  setSaveState("Saving…");
+  try {
+    const result = await api.saveNote(path, text);
+    lastSavedAt = Date.now();
+    if (current?.path !== path) return;
+    current.contents = text;
+    current.words = result.words;
+    dirty = false;
+    setSaveState("Saved");
+    setWords(result.words);
+
+    if (result.title && result.title !== current.title) {
+      current.title = result.title;
+      const meta = byPath.get(path);
+      if (meta) meta.title = result.title;
+      rebuildIndexes();
+      renderList();
+      if (shell) shell.title.textContent = result.title;
+      document.title = `${result.title} — Helio`;
+    }
+  } catch (error) {
+    setSaveState("Save failed");
+    toast(`Could not save: ${message(error)}`);
+  }
+}
+
+function setSaveState(text: string): void {
+  if (!shell) return;
+  shell.saveState.textContent = text;
+  shell.saveState.dataset.dirty = String(text === "Unsaved" || text === "Saving…");
+}
+
+function setWords(words: number): void {
+  if (!shell) return;
+  shell.words.textContent = `${formatNumber(words)} words`;
+}
+
+/* ------------------------------------------------------------------ rail */
+
+async function loadRail(path: string): Promise<void> {
+  if (!shell) return;
+  try {
+    const [backlinks, links] = await Promise.all([
+      api.backlinks(path),
+      api.outgoing(path),
+    ]);
+    if (current?.path !== path) return;
+    renderBacklinks(backlinks);
+    renderOutgoing(links);
+  } catch {
+    // The rail is supplementary; a failure should not interrupt writing.
+  }
+}
+
+function renderBacklinks(list: NoteMeta[]): void {
+  if (!shell) return;
+  if (list.length === 0) {
+    shell.backlinks.replaceChildren(h("div", "rail-empty", "Nothing links here yet."));
+    return;
+  }
+  shell.backlinks.replaceChildren(
+    ...list.slice(0, 40).map((meta) => {
+      const row = h("button", "rail-link");
+      row.type = "button";
+      row.append(h("span", "", meta.title));
+      row.addEventListener("click", () => void openNote(meta.path));
+      return row;
+    }),
+  );
+}
+
+function renderOutgoing(links: Link[]): void {
+  if (!shell) return;
+  if (links.length === 0) {
+    shell.outgoing.replaceChildren(h("div", "rail-empty", "No links in this note."));
+    return;
+  }
+  const seen = new Set<string>();
+  const rows: HTMLElement[] = [];
+  for (const link of links) {
+    const key = `${link.kind}:${link.target}:${link.anchor ?? ""}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (rows.length >= 60) break;
+
+    const label = link.anchor ? `${link.target}#${link.anchor}` : link.target;
+    const row = h("button", link.resolved ? "rail-link" : "rail-link ghost");
+    row.type = "button";
+    row.title = link.resolved
+      ? `Open ${label}`
+      : `"${label}" does not exist yet — click to create it`;
+    row.append(h("span", "", label));
+    if (link.kind !== "wiki") row.append(h("span", "kind", link.kind));
+
+    if (link.resolved) {
+      row.addEventListener("click", () => {
+        const match =
+          byTitle.get(link.target.toLowerCase()) ??
+          byPath.get(`${link.target.toLowerCase()}.md`);
+        if (match) void openNote(match.path);
+        else toast(`Could not find ${link.target}`);
+      });
+    } else {
+      row.append(h("span", "make", "create"));
+      row.addEventListener("click", () => void createFromLink(link.target));
+    }
+    rows.push(row);
+  }
+  shell.outgoing.replaceChildren(...rows);
+}
+
+async function createFromLink(target: string): Promise<void> {
+  try {
+    const created = await api.createNoteAt(target);
+    const meta: NoteMeta = { path: created.path, title: created.title };
+    byPath.set(meta.path, meta);
+    rebuildIndexes();
+    renderList();
+    await openNote(created.path);
+    if (current) void loadRail(current.path);
+    void refreshStats();
+  } catch (error) {
+    toast(`Could not create ${target}: ${message(error)}`);
+  }
+}
+
+function renderStats(
+  stats: Stats,
+  openMs?: number,
+  parsed?: number,
+  partial = false,
+): void {
+  if (!shell) return;
+  const rows: HTMLElement[] = [];
+  const row = (label: string, value: string) => {
+    const r = h("div", "stat");
+    r.append(h("span", "stat-label", label), h("span", "stat-value", value));
+    rows.push(r);
+  };
+  const unknown = partial ? "…" : "0";
+  row("notes", formatNumber(stats.notes));
+  row("links", partial ? unknown : formatNumber(stats.links));
+  row("unresolved", partial ? unknown : formatNumber(stats.unresolved));
+  row("tags", partial ? unknown : formatNumber(stats.tags));
+  row("blocks", partial ? unknown : formatNumber(stats.blocks));
+  row("index", `${stats.db_mb.toFixed(1)} MB`);
+  if (openMs !== undefined) {
+    row("opened in", `${openMs.toFixed(0)} ms`);
+  }
+  if (parsed !== undefined) {
+    row("parsed now", formatNumber(parsed));
+  }
+  shell.stats.replaceChildren(...rows);
+}
+
+async function refreshStats(): Promise<void> {
+  try {
+    const stats = await api.vaultStats();
+    renderStats(stats);
+  } catch {
+    // ignore
+  }
+}
+
+/* -------------------------------------------------- external file changes */
+
+function onVaultChanged(paths: string[]): void {
+  const markdown = paths.filter((p) => p.toLowerCase().endsWith(".md"));
+  if (markdown.length === 0) return;
+  for (const path of markdown) pendingVaultPaths.add(path);
+  window.clearTimeout(vaultTimer);
+  vaultTimer = window.setTimeout(() => void flushExternal(), 120);
+}
+
+async function flushExternal(): Promise<void> {
+  const paths = [...pendingVaultPaths];
+  pendingVaultPaths.clear();
+  if (paths.length === 0) return;
+  try {
+    const outcome = await api.syncExternal(paths);
+    // Our own saves echo back through the watcher with nothing changed; do not
+    // rebuild a 50,000-item list for them.
+    let changed = false;
+    for (const meta of outcome.updates) {
+      const previous = byPath.get(meta.path);
+      if (!previous || previous.title !== meta.title) {
+        byPath.set(meta.path, meta);
+        changed = true;
+      }
+    }
+    for (const removed of outcome.removed) {
+      if (byPath.delete(removed)) changed = true;
+    }
+    if (changed) {
+      rebuildIndexes();
+      renderList();
+    }
+
+    if (current && paths.includes(current.path) && !dirty) {
+      const quiet = Date.now() - lastSavedAt > 1500;
+      if (quiet) {
+        const fresh = await api.readNote(current.path);
+        if (fresh.contents !== editor?.value) applyExternal(fresh);
+      }
+    }
+    if (outcome.parsed > 0) void refreshStats();
+  } catch {
+    // The next event retries; a stale index is better than a broken UI.
+  }
+}
+
+function applyExternal(fresh: NoteContent): void {
+  if (!editor) return;
+  current = fresh;
+  lineEnding = fresh.contents.includes("\r\n") ? "\r\n" : "\n";
+  editor.setValue(fresh.contents.replace(/\r\n/g, "\n"));
+  dirty = false;
+  lastSavedAt = Date.now();
+  if (shell) {
+    shell.title.textContent = fresh.title;
+    setWords(fresh.words);
+    setSaveState("Reloaded from disk");
+  }
+}
+
+function rebuildIndexes(): void {
+  notes = [...byPath.values()].sort((a, b) =>
+    a.title.localeCompare(b.title, undefined, { sensitivity: "base" }),
+  );
+  byTitle = new Map(notes.map((n) => [n.title.toLowerCase(), n]));
+}
+
+/* --------------------------------------------------------------- palette */
+
+function openPalette(mode: "open" | "new"): void {
+  if (!shell) return;
+  paletteMode = mode;
+  paletteIndex = 0;
+  shell.palette.hidden = false;
+  shell.paletteInput.value = "";
+  shell.paletteInput.placeholder =
+    mode === "new" ? "New note title…" : "Jump to a note…";
+  renderPalette();
+  shell.paletteInput.focus();
+}
+
+function closePalette(): void {
+  if (!shell) return;
+  shell.palette.hidden = true;
+}
+
+function filteredNotes(needle: string): NoteMeta[] {
+  if (!needle) return notes.slice(0, 60);
+  const scored: { meta: NoteMeta; score: number }[] = [];
+  for (const meta of notes) {
+    const title = meta.title.toLowerCase();
+    let score = -1;
+    if (title.startsWith(needle)) score = 0;
+    else if (title.includes(needle)) score = 1;
+    else if (meta.path.toLowerCase().includes(needle)) score = 2;
+    if (score >= 0) scored.push({ meta, score });
+    if (scored.length > 2000) break;
+  }
+  scored.sort(
+    (a, b) =>
+      a.score - b.score ||
+      a.meta.title.localeCompare(b.meta.title, undefined, { sensitivity: "base" }),
+  );
+  return scored.slice(0, 60).map((s) => s.meta);
+}
+
+function renderPalette(): void {
+  if (!shell) return;
+  const needle = shell.paletteInput.value.trim().toLowerCase();
+
+  if (paletteMode === "new") {
+    paletteItems = [];
+    const typed = shell.paletteInput.value.trim();
+    const row = h("button", "palette-item active");
+    row.type = "button";
+    row.append(
+      h("span", "title", typed.length > 0 ? typed : "Untitled"),
+      h("span", "hint", typed.length > 0 ? "↵ create" : "type a title"),
+    );
+    row.addEventListener("click", () => void submitPalette());
+    shell.paletteList.replaceChildren(row);
+    return;
+  }
+
+  paletteItems = filteredNotes(needle);
+  if (paletteItems.length === 0) {
+    shell.paletteList.replaceChildren(
+      h("div", "rail-empty", "No notes match."),
+    );
+    return;
+  }
+  if (paletteIndex >= paletteItems.length) paletteIndex = 0;
+  const rows = paletteItems.map((meta, index) => {
+    const row = h("button", "palette-item" + (index === paletteIndex ? " active" : ""));
+    row.type = "button";
+    row.append(h("span", "title", meta.title));
+    const folder = folderOf(meta.path);
+    if (folder) row.append(h("span", "path", folder));
+    row.addEventListener("click", () => {
+      closePalette();
+      void openNote(meta.path);
+    });
+    return row;
+  });
+  shell.paletteList.replaceChildren(...rows);
+}
+
+function onPaletteKey(event: KeyboardEvent): void {
+  if (!shell) return;
+  if (event.key === "Escape") {
+    event.preventDefault();
+    closePalette();
+    return;
+  }
+  if (event.key === "Enter") {
+    event.preventDefault();
+    void submitPalette();
+    return;
+  }
+  if (paletteMode === "open" && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+    event.preventDefault();
+    if (paletteItems.length === 0) return;
+    const delta = event.key === "ArrowDown" ? 1 : -1;
+    paletteIndex = (paletteIndex + delta + paletteItems.length) % paletteItems.length;
+    renderPalette();
+    const active = shell.paletteList.querySelector<HTMLElement>(".palette-item.active");
+    active?.scrollIntoView({ block: "nearest" });
+  }
+}
+
+async function submitPalette(): Promise<void> {
+  if (!shell) return;
+  if (paletteMode === "new") {
+    const title = shell.paletteInput.value.trim();
+    if (!title) return;
+    closePalette();
+    try {
+      const created = await api.createNote(title);
+      const meta: NoteMeta = { path: created.path, title: created.title };
+      byPath.set(meta.path, meta);
+      rebuildIndexes();
+      renderList();
+      await openNote(created.path);
+      editor?.focusEnd();
+      void refreshStats();
+    } catch (error) {
+      toast(`Could not create the note: ${message(error)}`);
+    }
+    return;
+  }
+
+  const chosen = paletteItems[paletteIndex];
+  if (!chosen) return;
+  closePalette();
+  await openNote(chosen.path);
+}
+
+/* ------------------------------------------------------------- shortcuts */
+
+function bindGlobalKeys(): void {
+  document.addEventListener("keydown", (event) => {
+    const mod = event.metaKey || event.ctrlKey;
+    if (!mod) return;
+    const key = event.key.toLowerCase();
+    if (key === "k") {
+      event.preventDefault();
+      if (shell) openPalette("open");
+    } else if (key === "f" && event.shiftKey) {
+      event.preventDefault();
+      focusSearch();
+    } else if (key === "n") {
+      event.preventDefault();
+      openPalette("new");
+    } else if (key === "s") {
+      event.preventDefault();
+      void saveNow();
+    }
+  });
+}
+
+function focusSearch(): void {
+  if (!shell) return;
+  shell.search.focus();
+  shell.search.select();
+}
+
+/* ---------------------------------------------------------------- toasts */
+
+function toast(text: string): void {
+  const node = document.createElement("div");
+  node.className = "toast";
+  node.textContent = text;
+  toastHost.append(node);
+  window.setTimeout(() => {
+    node.style.opacity = "0";
+    node.style.transition = "opacity 200ms";
+    window.setTimeout(() => node.remove(), 220);
+  }, 6000);
+}
+
+void boot();

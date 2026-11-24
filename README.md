@@ -3,14 +3,14 @@
 A local-first notebook that opens instantly at 50,000 notes.
 
 Plain Markdown files in a folder you own, a Rust core that does the scanning,
-parsing, indexing and searching, and — later — Tauri on desktop and native shells
-on mobile. `docs/STRATEGY.md` is the research and the locked decisions; this
+parsing, indexing and searching, a Tauri 2 desktop app, and — later — native
+mobile shells over the same core. `docs/STRATEGY.md` is the research and the locked decisions; this
 README is the state of the build.
 
 ## Status
 
-**Phase 1: Rust core + benchmark harness. No UI yet.** This is the gate the
-strategy puts before any interface work, and it passes on this machine:
+**Phase 1 (core) is complete and the Tauri desktop shell is running.** The gate
+the strategy puts before interface work passes on this machine:
 
 | Gate (50,000 notes, 111 MB) | Target | Measured |
 |---|---|---|
@@ -43,14 +43,31 @@ Built so far:
 - **Benchmark harness** — deterministic 1k/10k/50k vault generator plus
   adversarial notes, timed stages, and the gate above.
 
-Not built yet: Tauri shell, editor, sync/CRDT, plugins, mobile.
+The desktop shell (`apps/desktop`) is a Tauri 2 window over the same core:
+
+- Three panes: note list with title filtering, the editor, and a rail with
+  backlinks, outgoing links and live vault stats.
+- Full-text search in the sidebar with highlighted snippets, plus ⌘K quick open.
+- CodeMirror 6 Markdown source editing, autosaved 500 ms after the last
+  keystroke, with an atomic write and an immediate one-note reindex.
+- External edits (iCloud, git, another editor) arrive through the watcher and
+  reconcile in place, without a full rescan.
+- First run offers a generated sample vault; any Markdown folder — including an
+  existing Obsidian vault — works.
+
+Not built yet: live preview, graph view, tabs, rename, sync/CRDT, plugins,
+mobile.
 
 ## Layout
 
 ```
 crates/
-  helio-core/       Rust core: vault, parse, index, search. Apache-2.0.
+  helio-core/       Rust core: vault, parse, index, search, watcher. Apache-2.0.
   helio-bench/      Vault generator, suite runner, gate. Apache-2.0.
+apps/
+  desktop/          Tauri 2 shell: TypeScript UI, CodeMirror 6. FSL-1.1-ALv2.
+    src/            Frontend (Vite, no framework).
+    src-tauri/      Commands, watcher bridge, icons.
 docs/
   STRATEGY.md       Research, wedges, architecture, licensing, build order.
   BENCHMARKS.md     How the numbers are produced and what they do not prove.
@@ -64,12 +81,37 @@ the interaction model.
 
 ## Quick start
 
-Requires Rust 1.96 (pinned by `rust-toolchain.toml`).
+Requires Rust 1.96 (pinned by `rust-toolchain.toml`), Node 22, and — for the
+desktop app — the platform toolchain Tauri needs (on macOS, Xcode command line
+tools).
 
 ```sh
-cargo test                       # parser, index, search, link graph
+# Desktop app
+cd apps/desktop
+npm install
+npm run tauri dev
+```
+
+First launch offers two ways in: **Create a sample vault** (writes a linked set
+of notes to `~/Documents/Helio`) or **Choose a vault**, which accepts any folder
+of Markdown — including an Obsidian vault. The last vault reopens on launch.
+
+```sh
+# Core on its own
+cargo test --workspace           # parser, index, search, watcher, link graph
 cargo run -p helio-core --example inspect -- ~/Notes
 ```
+
+The desktop crate is excluded from the Cargo workspace: it has its own lockfile
+and system dependencies, and `cargo test --workspace` should stay usable on a
+headless Linux runner.
+
+### Editor decision
+
+`STRATEGY.md`'s editor section still says "macOS: native text", which was
+written for the SwiftUI prototype. The locked decision is one Tauri app with a
+TypeScript UI on all three desktops, so the editor is CodeMirror 6 everywhere.
+The document model stays in the core; only the text widget is a web component.
 
 `inspect` builds `.helio/index.sqlite` for any vault and prints what it found.
 Pass a query as a second argument to search:

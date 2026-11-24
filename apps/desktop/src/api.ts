@@ -1,0 +1,90 @@
+import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+
+export interface NoteMeta {
+  path: string;
+  title: string;
+}
+
+export interface Stats {
+  notes: number;
+  links: number;
+  unresolved: number;
+  tags: number;
+  blocks: number;
+  db_mb: number;
+}
+
+export interface VaultInfo {
+  root: string;
+  name: string;
+  notes: NoteMeta[];
+  stats: Stats;
+  open_ms: number;
+  parsed: number;
+  unchanged: number;
+  stats_partial: boolean;
+}
+
+export interface NoteContent {
+  path: string;
+  title: string;
+  contents: string;
+  words: number;
+}
+
+export interface SaveResult {
+  words: number;
+  parsed: number;
+  title: string;
+}
+
+export interface SearchHit {
+  path: string;
+  title: string;
+  snippet: string;
+  score: number;
+}
+
+export interface Link {
+  target: string;
+  anchor: string | null;
+  resolved: boolean;
+  kind: string;
+}
+
+export interface SyncOutcome {
+  parsed: number;
+  updates: NoteMeta[];
+  removed: string[];
+}
+
+export interface IndexProgress {
+  stage: string;
+  done: number;
+  total: number;
+}
+
+// One-word argument names on purpose: Tauri maps snake_case parameters to
+// camelCase in JS, and single words sidestep that entirely.
+export const api = {
+  openVault: (path: string) => invoke<VaultInfo>("open_vault", { path }),
+  restoreVault: () => invoke<VaultInfo | null>("restore_vault"),
+  createSampleVault: () => invoke<VaultInfo>("create_sample_vault"),
+  listNotes: () => invoke<NoteMeta[]>("list_notes"),
+  readNote: (path: string) => invoke<NoteContent>("read_note", { path }),
+  saveNote: (path: string, contents: string) =>
+    invoke<SaveResult>("save_note", { path, contents }),
+  createNote: (title: string) => invoke<NoteContent>("create_note", { title }),
+  createNoteAt: (target: string) => invoke<NoteContent>("create_note_at", { target }),
+  search: (text: string, tag: string | null = null, limit = 50) =>
+    invoke<SearchHit[]>("search", { text, tag, limit }),
+  backlinks: (path: string) => invoke<NoteMeta[]>("backlinks", { path }),
+  outgoing: (path: string) => invoke<Link[]>("outgoing", { path }),
+  syncExternal: (paths: string[]) => invoke<SyncOutcome>("sync_external", { paths }),
+  vaultStats: () => invoke<Stats>("vault_stats"),
+  onIndexProgress: (cb: (p: IndexProgress) => void): Promise<UnlistenFn> =>
+    listen<IndexProgress>("index-progress", (event) => cb(event.payload)),
+  onVaultChanged: (cb: (paths: string[]) => void): Promise<UnlistenFn> =>
+    listen<string[]>("vault-changed", (event) => cb(event.payload)),
+};

@@ -1,0 +1,737 @@
+//! The Tauri shell for Helio. All vault logic lives in `helio_core`; this crate
+//! owns the window, the IPC surface and small UI concerns like "which vault was
+//! open last".
+//!
+//! Blocking work (opening an index, syncing, parsing, searching) is pushed onto
+//! the blocking pool so the webview never waits on the async runtime's threads.
+
+use helio_core::index::Outgoing;
+use helio_core::search::SearchQuery;
+use helio_core::{
+    Index, IndexOptions, LinkKind, NoteRow, Stage, Vault, VaultWatcher, WatchOptions,
+};
+use serde::Serialize;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+use tauri::{AppHandle, Emitter, Manager, State};
+
+struct Session {
+    vault: Vault,
+    index: Index,
+}
+
+#[derive(Default)]
+struct AppState {
+    session: Arc<Mutex<Option<Session>>>,
+    watcher: Arc<Mutex<Option<VaultWatcher>>>,
+}
+
+#[derive(Serialize, Clone)]
+struct NoteMeta {
+    path: String,
+    title: String,
+}
+
+#[derive(Serialize, Clone)]
+struct StatsDto {
+    notes: u64,
+    links: u64,
+    unresolved: u64,
+    tags: u64,
+    blocks: u64,
+    db_mb: f64,
+}
+
+#[derive(Serialize, Clone)]
+struct VaultInfo {
+    root: String,
+    name: String,
+    notes: Vec<NoteMeta>,
+    stats: StatsDto,
+    open_ms: f64,
+    parsed: u64,
+    unchanged: u64,
+    /// Counting links/blocks/tags is a full scan of a large index. It is not
+    /// part of "ready": the shell shows the note list immediately and fills the
+    /// rail a moment later.
+    stats_partial: bool,
+}
+
+#[derive(Serialize, Clone)]
+struct NoteContent {
+    path: String,
+    title: String,
+    contents: String,
+    words: u32,
+}
+
+#[derive(Serialize, Clone)]
+struct SaveResult {
+    words: u32,
+    parsed: u64,
+    title: String,
+}
+
+#[derive(Serialize, Clone)]
+struct SearchHitDto {
+    path: String,
+    title: String,
+    snippet: String,
+    score: f64,
+}
+
+#[derive(Serialize, Clone)]
+struct LinkDto {
+    target: String,
+    anchor: Option<String>,
+    resolved: bool,
+    kind: String,
+}
+
+#[derive(Serialize, Clone)]
+struct SyncOutcome {
+    parsed: u64,
+    updates: Vec<NoteMeta>,
+    removed: Vec<String>,
+}
+
+#[derive(Serialize, Clone)]
+struct ProgressDto {
+    stage: String,
+    done: usize,
+    total: usize,
+}
+
+fn to_meta(row: &NoteRow) -> NoteMeta {
+    NoteMeta {
+        path: row.path.clone(),
+        title: row.title.clone(),
+    }
+}
+
+fn stage_name(stage: Stage) -> &'static str {
+    match stage {
+        Stage::Discover => "discover",
+        Stage::Parse => "parse",
+        Stage::Write => "write",
+        Stage::Resolve => "resolve",
+        Stage::Done => "done",
+    }
+}
+
+fn link_kind(kind: LinkKind) -> &'static str {
+    match kind {
+        LinkKind::Wiki => "wiki",
+        LinkKind::Embed => "embed",
+        LinkKind::Markdown => "markdown",
+    }
+}
+
+fn config_file(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = app
+        .path()
+        .app_config_dir()
+        .map_err(|e| format!("no config dir: {e}"))?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(dir.join("last-vault.txt"))
+}
+
+fn save_last_vault(app: &AppHandle, root: &Path) {
+    if let Ok(path) = config_file(app) {
+        let _ = std::fs::write(path, root.display().to_string());
+    }
+}
+
+fn load_last_vault(app: &AppHandle) -> Option<String> {
+    let path = config_file(app).ok()?;
+    let text = std::fs::read_to_string(path).ok()?;
+    let text = text.trim().to_string();
+    if text.is_empty() {
+        None
+    } else {
+        Some(text)
+    }
+}
+
+/// Opens a vault, builds or reuses its index, and starts watching it.
+#[tauri::command]
+async fn open_vault(
+    path: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<VaultInfo, String> {
+    let root = PathBuf::from(&path);
+    if !root.is_dir() {
+        return Err(format!("not a folder: {path}"));
+    }
+
+    let started = Instant::now();
+    let index_app = app.clone();
+    let index_root = root.clone();
+    let (index, info) = tauri::async_runtime::spawn_blocking(move || {
+        let mut index =
+            Index::open(&index_root, IndexOptions::default()).map_err(|e| e.to_string())?;
+        let stats = index
+            .sync(|p| {
+                let _ = index_app.emit(
+                    "index-progress",
+                    ProgressDto {
+                        stage: stage_name(p.stage).to_string(),
+                        done: p.done,
+                        total: p.total,
+                    },
+                );
+            })
+            .map_err(|e| e.to_string())?;
+        let notes = index.note_list().map_err(|e| e.to_string())?;
+        let db_mb = std::fs::metadata(index.vault().db_path())
+            .map(|m| m.len() as f64 / (1024.0 * 1024.0))
+            .unwrap_or(0.0);
+        let info = VaultInfo {
+            root: index_root.display().to_string(),
+            name: index_root
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| index_root.display().to_string()),
+            notes: notes.iter().map(to_meta).collect(),
+            stats: StatsDto {
+                notes: notes.len() as u64,
+                links: 0,
+                unresolved: 0,
+                tags: 0,
+                blocks: 0,
+                db_mb,
+            },
+            open_ms: 0.0,
+            parsed: stats.notes_parsed,
+            unchanged: stats.notes_unchanged,
+            stats_partial: true,
+        };
+        Ok::<_, String>((index, info))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+
+    let mut info = info;
+    info.open_ms = started.elapsed().as_secs_f64() * 1000.0;
+
+    let vault = Vault::open(&root).map_err(|e| e.to_string())?;
+    let watch_app = app.clone();
+    let watcher = VaultWatcher::spawn(&vault, WatchOptions::default(), move |paths| {
+        let _ = watch_app.emit("vault-changed", paths);
+    })
+    .map_err(|e| e.to_string())?;
+
+    {
+        let mut session = state.session.lock().map_err(|_| "vault lock poisoned")?;
+        *session = Some(Session { vault, index });
+    }
+    // Dropping the previous watcher outside the lock; it joins its thread.
+    let previous = state
+        .watcher
+        .lock()
+        .map_err(|_| "watcher lock poisoned")?
+        .replace(watcher);
+    drop(previous);
+
+    save_last_vault(&app, &root);
+    Ok(info)
+}
+
+#[tauri::command]
+async fn restore_vault(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Option<VaultInfo>, String> {
+    let Some(path) = load_last_vault(&app) else {
+        return Ok(None);
+    };
+    if !Path::new(&path).is_dir() {
+        return Ok(None);
+    }
+    open_vault(path, app, state).await.map(Some)
+}
+
+/// Writes a small, linked vault into ~/Documents/Helio and opens it. Intended
+/// for a first run so the app is useful before pointing it at a real vault.
+#[tauri::command]
+async fn create_sample_vault(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<VaultInfo, String> {
+    let base = app
+        .path()
+        .document_dir()
+        .map_err(|e| format!("no documents directory: {e}"))?
+        .join("Helio");
+    std::fs::create_dir_all(&base).map_err(|e| e.to_string())?;
+
+    for (rel, body) in SAMPLE_NOTES {
+        let path = base.join(rel);
+        if path.exists() {
+            continue;
+        }
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        std::fs::write(path, body).map_err(|e| e.to_string())?;
+    }
+
+    open_vault(base.display().to_string(), app, state).await
+}
+
+#[tauri::command]
+async fn list_notes(state: State<'_, AppState>) -> Result<Vec<NoteMeta>, String> {
+    let session = state.session.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let guard = session.lock().map_err(|_| "vault lock poisoned")?;
+        let s = guard.as_ref().ok_or("no vault is open")?;
+        let notes = s.index.note_list().map_err(|e| e.to_string())?;
+        Ok::<_, String>(notes.iter().map(to_meta).collect())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn read_note(path: String, state: State<'_, AppState>) -> Result<NoteContent, String> {
+    let session = state.session.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let guard = session.lock().map_err(|_| "vault lock poisoned")?;
+        let s = guard.as_ref().ok_or("no vault is open")?;
+        let row = s
+            .index
+            .note_by_path(&path)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("note not found: {path}"))?;
+        let contents = s.vault.read(&row.path).map_err(|e| e.to_string())?;
+        let words = contents.split_whitespace().count() as u32;
+        Ok::<_, String>(NoteContent {
+            path: row.path,
+            title: row.title,
+            contents,
+            words,
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn save_note(
+    path: String,
+    contents: String,
+    state: State<'_, AppState>,
+) -> Result<SaveResult, String> {
+    let session = state.session.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut guard = session.lock().map_err(|_| "vault lock poisoned")?;
+        let s = guard.as_mut().ok_or("no vault is open")?;
+        let stats = s
+            .index
+            .save_note(&path, &contents)
+            .map_err(|e| e.to_string())?;
+        // An edit to the first H1 changes the note's title; report it so the
+        // header and the sidebar can follow without a full refresh.
+        let title = s
+            .index
+            .note_by_path(&path)
+            .ok()
+            .flatten()
+            .map(|row| row.title)
+            .unwrap_or_default();
+        Ok::<_, String>(SaveResult {
+            words: contents.split_whitespace().count() as u32,
+            parsed: stats.notes_parsed,
+            title,
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn create_note(title: String, state: State<'_, AppState>) -> Result<NoteContent, String> {
+    let session = state.session.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut guard = session.lock().map_err(|_| "vault lock poisoned")?;
+        let s = guard.as_mut().ok_or("no vault is open")?;
+
+        let title = title
+            .trim()
+            .trim_end_matches(".md")
+            .replace(['/', '\\'], "-");
+        if title.is_empty() {
+            return Err("the note needs a title".to_string());
+        }
+
+        let mut rel = format!("Inbox/{title}.md");
+        let mut suffix = 2;
+        while s.vault.root().join(&rel).exists() {
+            rel = format!("Inbox/{title} {suffix}.md");
+            suffix += 1;
+        }
+        let contents = format!("# {title}\n\n");
+        s.index
+            .save_note(&rel, &contents)
+            .map_err(|e| e.to_string())?;
+        Ok::<_, String>(NoteContent {
+            path: rel,
+            title,
+            contents,
+            words: 1,
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Creates a note at the exact path a ghost link points at, so the link
+/// resolves the moment the note exists. Used by "create" on unresolved links.
+#[tauri::command]
+async fn create_note_at(target: String, state: State<'_, AppState>) -> Result<NoteContent, String> {
+    let session = state.session.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut guard = session.lock().map_err(|_| "vault lock poisoned")?;
+        let s = guard.as_mut().ok_or("no vault is open")?;
+
+        let target = target.trim().trim_matches('/');
+        let target = target.strip_suffix(".md").unwrap_or(target);
+        if target.is_empty() {
+            return Err("the link target is empty".to_string());
+        }
+        let title = target
+            .rsplit('/')
+            .next()
+            .unwrap_or(target)
+            .trim()
+            .to_string();
+        if title.is_empty() {
+            return Err("the link target has no name".to_string());
+        }
+
+        let mut rel = format!("{target}.md");
+        let mut suffix = 2;
+        while s.vault.root().join(&rel).exists() {
+            rel = format!("{target} {suffix}.md");
+            suffix += 1;
+        }
+        let contents = format!("# {title}\n\n");
+        s.index
+            .save_note(&rel, &contents)
+            .map_err(|e| e.to_string())?;
+        Ok::<_, String>(NoteContent {
+            path: rel,
+            title,
+            contents,
+            words: 1,
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn search(
+    text: String,
+    tag: Option<String>,
+    limit: Option<usize>,
+    state: State<'_, AppState>,
+) -> Result<Vec<SearchHitDto>, String> {
+    let session = state.session.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let guard = session.lock().map_err(|_| "vault lock poisoned")?;
+        let s = guard.as_ref().ok_or("no vault is open")?;
+        let hits = s
+            .index
+            .search(&SearchQuery {
+                text,
+                limit: limit.unwrap_or(50).clamp(1, 200),
+                tag,
+            })
+            .map_err(|e| e.to_string())?;
+        Ok::<_, String>(
+            hits.into_iter()
+                .map(|h| SearchHitDto {
+                    path: h.path,
+                    title: h.title,
+                    snippet: h.snippet,
+                    score: h.score,
+                })
+                .collect(),
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn backlinks(path: String, state: State<'_, AppState>) -> Result<Vec<NoteMeta>, String> {
+    let session = state.session.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let guard = session.lock().map_err(|_| "vault lock poisoned")?;
+        let s = guard.as_ref().ok_or("no vault is open")?;
+        let rows = s.index.backlinks(&path).map_err(|e| e.to_string())?;
+        Ok::<_, String>(rows.iter().map(to_meta).collect())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn outgoing(path: String, state: State<'_, AppState>) -> Result<Vec<LinkDto>, String> {
+    let session = state.session.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let guard = session.lock().map_err(|_| "vault lock poisoned")?;
+        let s = guard.as_ref().ok_or("no vault is open")?;
+        let links = s.index.outgoing_links(&path).map_err(|e| e.to_string())?;
+        Ok::<_, String>(
+            links
+                .into_iter()
+                .map(
+                    |Outgoing {
+                         target,
+                         anchor,
+                         resolved,
+                         kind,
+                         ..
+                     }| LinkDto {
+                        target,
+                        anchor,
+                        resolved,
+                        kind: link_kind(kind).to_string(),
+                    },
+                )
+                .collect(),
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Called by the UI after a `vault-changed` event: brings those paths into the
+/// index and reports what changed, so the note list can be patched without
+/// re-fetching 50,000 titles.
+#[tauri::command]
+async fn sync_external(
+    paths: Vec<String>,
+    state: State<'_, AppState>,
+) -> Result<SyncOutcome, String> {
+    let session = state.session.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut guard = session.lock().map_err(|_| "vault lock poisoned")?;
+        let s = guard.as_mut().ok_or("no vault is open")?;
+        let stats = s.index.sync_paths(&paths).map_err(|e| e.to_string())?;
+        let mut updates = Vec::new();
+        let mut removed = Vec::new();
+        for path in &paths {
+            match s.index.note_by_path(path) {
+                Ok(Some(row)) => updates.push(to_meta(&row)),
+                Ok(None) => removed.push(path.clone()),
+                Err(e) => return Err(e.to_string()),
+            }
+        }
+        Ok::<_, String>(SyncOutcome {
+            parsed: stats.notes_parsed,
+            updates,
+            removed,
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn vault_stats(state: State<'_, AppState>) -> Result<StatsDto, String> {
+    let session = state.session.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let guard = session.lock().map_err(|_| "vault lock poisoned")?;
+        let s = guard.as_ref().ok_or("no vault is open")?;
+        let counts = s.index.stats().map_err(|e| e.to_string())?;
+        Ok::<_, String>(StatsDto {
+            notes: counts.notes,
+            links: counts.links,
+            unresolved: counts.unresolved_links,
+            tags: counts.tags,
+            blocks: counts.blocks,
+            db_mb: counts.db_bytes as f64 / (1024.0 * 1024.0),
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .manage(AppState::default())
+        .invoke_handler(tauri::generate_handler![
+            open_vault,
+            restore_vault,
+            create_sample_vault,
+            list_notes,
+            read_note,
+            save_note,
+            create_note,
+            create_note_at,
+            search,
+            backlinks,
+            outgoing,
+            sync_external,
+            vault_stats,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running Helio");
+}
+
+const SAMPLE_NOTES: &[(&str, &str)] = &[
+    (
+        "Welcome.md",
+        r#"# Welcome to Helio
+
+Helio is a local-first notebook: your notes are plain Markdown files in a folder you own.
+
+- Press **⌘K** to jump between notes.
+- Press **⌘⇧F** to search every word in the vault.
+- Press **⌘N** for a new note, **⌘S** to save immediately.
+- Write links like [[Projects/Helio]] and [[Areas/Writing]]; missing ones show up as ghost links.
+- Everything is indexed locally. Nothing leaves this machine.
+
+Start with [[Projects/Helio]] or read [[Reference/Shortcuts]].
+
+#welcome
+"#,
+    ),
+    (
+        "Projects/Helio.md",
+        r#"---
+title: Helio
+tags: [project, rust]
+---
+
+# Helio
+
+A notebook that opens instantly at 50,000 notes.
+
+## Done
+
+- [x] Rust core: scan, parse, index, search
+- [x] Benchmark gate: 111 ms open, 17 ms search, 60 MB
+- [x] File watcher and the save path
+- [x] This Tauri shell
+
+## Next
+
+- [ ] Sync with [[Reference/Conflict policy]]
+- [ ] Plugin host with per-vault capabilities
+- [ ] Mobile shells over the same core
+
+Writing workflow: [[Areas/Writing]]. Syntax reference: [[Reference/Markdown]].
+"#,
+    ),
+    (
+        "Areas/Writing.md",
+        r#"# Writing
+
+How notes get written here.
+
+> Make the smallest thing that is honest.
+
+- One idea per note.
+- Link instead of filing: [[Projects/Helio]], [[Journal/2026-11-24]].
+- Capture first in [[Inbox/Scratch]], tidy later.
+
+#area/writing
+"#,
+    ),
+    (
+        "Journal/2026-11-24.md",
+        r#"# 2026-11-24
+
+## Today
+
+- Measured the core: 50k notes, warm open 111 ms, search p95 17 ms.
+- Started the desktop shell.
+- Decided the editor is CodeMirror 6 on every desktop.
+
+## Table
+
+| Metric | Target | Now |
+|---|---|---|
+| Open | 800 ms | 111 ms |
+| Search p95 | 50 ms | 17 ms |
+| Memory | 150 MB | 60 MB |
+
+#journal
+"#,
+    ),
+    (
+        "Reference/Markdown.md",
+        r#"# Markdown
+
+What this editor stores, unchanged, in `.md`:
+
+## Headings
+
+Three levels above this one.
+
+## Lists
+
+- plain item
+- item with a [[Welcome|link]]
+- [ ] open task
+- [x] finished task
+
+## Code
+
+```rust
+fn open(vault: &Path) -> Result<Index> {
+    Index::open(vault, IndexOptions::default())
+}
+```
+
+## Quote
+
+> Files stay the source of truth.
+
+## Table
+
+| Syntax | Meaning |
+|---|---|
+| `[[Note]]` | link to a note |
+| `![[image.png]]` | embed |
+| `#tag` | tag |
+
+#reference
+"#,
+    ),
+    (
+        "Reference/Shortcuts.md",
+        r#"# Shortcuts
+
+| Keys | Action |
+|---|---|
+| ⌘K | Quick open |
+| ⌘⇧F | Search the vault |
+| ⌘N | New note |
+| ⌘S | Save now |
+| Esc | Close the palette |
+
+Back to [[Welcome]].
+"#,
+    ),
+    (
+        "Inbox/Scratch.md",
+        r#"# Scratch
+
+Things to process later.
+
+- [ ] Rename a note and watch links follow
+- [ ] Try 50,000 notes
+- [ ] Read [[Reference/Markdown]]
+
+#inbox
+"#,
+    ),
+];
