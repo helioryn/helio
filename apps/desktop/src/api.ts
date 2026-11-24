@@ -91,6 +91,7 @@ export interface IndexProgress {
 export const api = {
   openVault: (path: string) => invoke<VaultInfo>("open_vault", { path }),
   restoreVault: () => invoke<VaultInfo | null>("restore_vault"),
+  rebuildIndex: () => invoke<VaultInfo>("rebuild_index"),
   createSampleVault: () => invoke<VaultInfo>("create_sample_vault"),
   listNotes: () => invoke<NoteMeta[]>("list_notes"),
   readNote: (path: string) => invoke<NoteContent>("read_note", { path }),

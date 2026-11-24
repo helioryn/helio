@@ -60,6 +60,9 @@ The desktop shell (`apps/desktop`) is a Tauri 2 window over the same core:
   reconcile in place, without a full rescan.
 - First run offers a generated sample compendium; any Markdown folder —
   including an existing Obsidian vault — works.
+- **Settings** (⌘,): theme, editor font/size/measure, autosave delay, spellcheck,
+  line numbers, default new-note folder, restore-last-note, index rebuild with
+  progress, and an About section. Preferences stay on this machine.
 
 Clicking a wiki link opens the note; if it does not exist yet, Helio creates it
 at the path the link names. Attachments are recognised but not previewed.

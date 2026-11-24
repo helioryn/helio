@@ -285,6 +285,23 @@ async fn open_vault(
     Ok(info)
 }
 
+/// Deletes and rebuilds the index for the open compendium. The index is
+/// disposable by design, so this is safe; the session and watcher are replaced
+/// with fresh ones.
+#[tauri::command]
+async fn rebuild_index(app: AppHandle, state: State<'_, AppState>) -> Result<VaultInfo, String> {
+    let root = {
+        let mut guard = state
+            .session
+            .lock()
+            .map_err(|_| "compendium lock poisoned")?;
+        let session = guard.take().ok_or("no compendium is open")?;
+        session.vault.root().to_path_buf()
+    };
+    Index::reset(&root).map_err(|e| e.to_string())?;
+    open_vault(root.display().to_string(), app, state).await
+}
+
 #[tauri::command]
 async fn restore_vault(
     app: AppHandle,
@@ -442,14 +459,23 @@ async fn create_note(
             return Err("the note needs a title".to_string());
         }
 
-        let dir = match folder.as_deref().map(str::trim) {
-            Some(f) if !f.is_empty() => clean_folder(f)?,
+        let dir = match folder.as_deref() {
+            Some("") => String::new(),
+            Some(f) if !f.trim().is_empty() => clean_folder(f)?,
             _ => "Inbox".to_string(),
         };
-        let mut rel = format!("{dir}/{title}.md");
+        let mut rel = if dir.is_empty() {
+            format!("{title}.md")
+        } else {
+            format!("{dir}/{title}.md")
+        };
         let mut suffix = 2;
         while s.vault.root().join(&rel).exists() {
-            rel = format!("{dir}/{title} {suffix}.md");
+            rel = if dir.is_empty() {
+                format!("{title} {suffix}.md")
+            } else {
+                format!("{dir}/{title} {suffix}.md")
+            };
             suffix += 1;
         }
         let contents = format!("# {title}\n\n");
@@ -695,6 +721,7 @@ pub fn run() {
         .manage(AppState::default())
         .invoke_handler(tauri::generate_handler![
             open_vault,
+            rebuild_index,
             restore_vault,
             create_sample_vault,
             list_notes,

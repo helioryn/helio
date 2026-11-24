@@ -24,6 +24,7 @@ export interface NoteEditorOptions {
   isResolved: (target: string) => boolean;
   /** Start in live preview rather than raw Markdown. */
   livePreview: boolean;
+  spellcheck: boolean;
 }
 
 /// `[[Target]]`, `[[Target|label]]`, `[[Target#Heading]]`, `![[embed]]`.
@@ -301,18 +302,23 @@ const helioTheme = EditorView.theme(
     },
     ".cm-scroller": {
       fontFamily: "var(--font-text)",
-      fontSize: "15.5px",
+      fontSize: "var(--editor-size, 15.5px)",
       lineHeight: "1.75",
       overflow: "auto",
     },
     ".cm-content": {
       padding: "26px 44px 45vh",
-      maxWidth: "860px",
+      maxWidth: "var(--editor-width, 860px)",
       margin: "0 auto",
       caretColor: "var(--accent)",
     },
     ".cm-line": { padding: "0" },
-    ".cm-gutters": { display: "none" },
+    ".cm-gutters": {
+      display: "var(--gutters-display, none)",
+      background: "transparent",
+      border: "none",
+      color: "var(--muted)",
+    },
     ".cm-activeLine": { backgroundColor: "transparent" },
     "&.cm-focused": { outline: "none" },
     ".cm-cursor": { borderLeftColor: "var(--accent)", borderLeftWidth: "2px" },
@@ -395,6 +401,7 @@ export class NoteEditor {
   private suppress = false;
   private readOnly = new Compartment();
   private livePreview = new Compartment();
+  private spellcheck = new Compartment();
 
   constructor(parent: HTMLElement, onChange: () => void, options: NoteEditorOptions) {
     this.view = new EditorView({
@@ -406,6 +413,11 @@ export class NoteEditor {
           markdown(),
           this.readOnly.of(EditorState.readOnly.of(false)),
           this.livePreview.of(options.livePreview ? livePreviewPlugin() : []),
+          this.spellcheck.of(
+            EditorView.contentAttributes.of({
+              spellcheck: options.spellcheck ? "true" : "false",
+            }),
+          ),
           EditorView.lineWrapping,
           helioTheme,
           wikiLinks(options),
@@ -428,6 +440,16 @@ export class NoteEditor {
       changes: { from: 0, to: this.view.state.doc.length, insert: text },
     });
     this.suppress = false;
+  }
+
+  setSpellcheck(enabled: boolean): void {
+    this.view.dispatch({
+      effects: this.spellcheck.reconfigure(
+        EditorView.contentAttributes.of({
+          spellcheck: enabled ? "true" : "false",
+        }),
+      ),
+    });
   }
 
   setLivePreview(enabled: boolean): void {

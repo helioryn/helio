@@ -1,3 +1,4 @@
+import { getVersion } from "@tauri-apps/api/app";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
@@ -12,6 +13,7 @@ import {
 } from "./api";
 import { NoteEditor } from "./editor";
 import { renderGraph, type GraphNode } from "./graph";
+import { applyPrefs, loadPrefs, savePrefs, type Prefs } from "./prefs";
 import "./styles.css";
 
 /* --------------------------------------------------------------- helpers */
@@ -75,6 +77,8 @@ interface Shell {
   graphHint: HTMLElement;
   graphLocal: HTMLButtonElement;
   graphAll: HTMLButtonElement;
+  settings: HTMLElement;
+  settingsBody: HTMLElement;
   editorHost: HTMLElement;
   emptyState: HTMLElement;
   backlinks: HTMLElement;
@@ -90,6 +94,14 @@ interface Shell {
 
 const appRoot = document.getElementById("app")!;
 const toastHost = document.getElementById("toasts")!;
+
+let prefs = loadPrefs();
+applyPrefs(prefs);
+window
+  .matchMedia("(prefers-color-scheme: light)")
+  .addEventListener("change", () => {
+    if (prefs.theme === "system") applyPrefs(prefs);
+  });
 
 let info: VaultInfo | null = null;
 let shell: Shell | null = null;
@@ -282,9 +294,10 @@ async function enterVault(next: VaultInfo): Promise<void> {
     unlistenVault = await api.onVaultChanged(onVaultChanged);
   }
 
-  const last = localStorage.getItem(lastKey());
+  const last = prefs.restoreLast ? localStorage.getItem(lastKey()) : null;
   const start =
-    (last && byPath.has(last) ? last : undefined) ?? preferredStart();
+    (last && byPath.has(last) ? last : undefined) ??
+    (prefs.restoreLast ? preferredStart() : undefined);
   if (start) {
     await openNote(start, { focus: false });
   } else {
@@ -327,6 +340,7 @@ function shellTemplate(): string {
         <div class="foot-actions">
           <button class="ghost-btn" data-action="new-folder" title="New folder">Folder</button>
           <button class="ghost-btn" data-action="new-note">New note</button>
+          <button class="ghost-btn" data-action="settings" title="Settings (⌘,)">⚙</button>
         </div>
       </div>
     </aside>
@@ -400,6 +414,17 @@ function shellTemplate(): string {
         <div class="palette-foot"><kbd>↑</kbd><kbd>↓</kbd> move <kbd>↵</kbd> open <kbd>esc</kbd> close</div>
       </div>
     </div>
+
+    <div class="settings" data-ref="settings" hidden>
+      <div class="settings-box">
+        <header>
+          <h2>Settings</h2>
+          <button class="ghost-btn" data-action="settings-close" aria-label="Close settings">✕</button>
+        </header>
+        <div class="settings-body" data-ref="settingsBody"></div>
+        <footer class="settings-foot">Stored on this machine. No telemetry.</footer>
+      </div>
+    </div>
   </div>`;
 }
 
@@ -428,6 +453,8 @@ function renderShell(): void {
     graphHint: ref(root, "graphHint"),
     graphLocal: ref(root, "graphLocal"),
     graphAll: ref(root, "graphAll"),
+    settings: ref(root, "settings"),
+    settingsBody: ref(root, "settingsBody"),
     editorHost: ref(root, "editorHost"),
     emptyState: ref(root, "emptyState"),
     backlinks: ref(root, "backlinks"),
@@ -447,6 +474,7 @@ function renderShell(): void {
     onOpenLink: (target) => void followWikiLink(target),
     isResolved: (target) => findNote(target) !== undefined,
     livePreview: livePreviewOn,
+    spellcheck: prefs.spellcheck,
   });
   shell.emptyState.hidden = true;
 
@@ -498,6 +526,12 @@ function renderShell(): void {
       case "graph-close":
         closeGraph();
         break;
+      case "settings":
+        openSettings();
+        break;
+      case "settings-close":
+        closeSettings();
+        break;
     }
   });
 
@@ -506,6 +540,9 @@ function renderShell(): void {
   });
   shell.paletteInput.addEventListener("input", renderPalette);
   shell.paletteInput.addEventListener("keydown", onPaletteKey);
+  shell.settings.addEventListener("mousedown", (event) => {
+    if (event.target === shell!.settings) closeSettings();
+  });
 
   renderList();
   renderHits();
@@ -825,7 +862,7 @@ function onEditorChange(): void {
   dirty = true;
   setSaveState("Unsaved");
   window.clearTimeout(saveTimer);
-  saveTimer = window.setTimeout(() => void saveNow(), 500);
+  saveTimer = window.setTimeout(() => void saveNow(), prefs.autosave);
 }
 
 async function saveNow(): Promise<void> {
@@ -978,6 +1015,266 @@ async function followWikiLink(rawTarget: string): Promise<void> {
     toast(`Created ${created.path}`);
   } catch (error) {
     toast(`Could not create ${target}: ${message(error)}`);
+  }
+}
+
+/* --------------------------------------------------------------- settings */
+
+function openSettings(): void {
+  if (!shell) return;
+  renderSettings();
+  shell.settings.hidden = false;
+}
+
+function closeSettings(): void {
+  if (shell) shell.settings.hidden = true;
+}
+
+function renderSettings(): void {
+  if (!shell || !info) return;
+  const body = shell.settingsBody;
+  body.replaceChildren();
+
+  const section = (title: string): HTMLElement => {
+    const node = h("section", "settings-section");
+    node.append(h("h3", "", title));
+    body.append(node);
+    return node;
+  };
+
+  const row = (
+    parent: HTMLElement,
+    label: string,
+    control: HTMLElement,
+    hint?: string,
+  ): HTMLElement => {
+    const wrapper = h("div", "settings-row");
+    const text = h("div", "settings-label");
+    text.append(h("span", "", label));
+    if (hint) text.append(h("span", "settings-hint", hint));
+    wrapper.append(text, control);
+    parent.append(wrapper);
+    return wrapper;
+  };
+
+  const select = (
+    choices: Array<[string, string]>,
+    value: string,
+    onChange: (value: string) => void,
+  ): HTMLSelectElement => {
+    const element = h("select", "settings-select");
+    for (const [optionValue, label] of choices) {
+      const option = h("option", "", label);
+      option.value = optionValue;
+      element.append(option);
+    }
+    element.value = value;
+    element.addEventListener("change", () => onChange(element.value));
+    return element;
+  };
+
+  const checkbox = (
+    checked: boolean,
+    onChange: (value: boolean) => void,
+  ): HTMLInputElement => {
+    const element = h("input", "settings-check");
+    element.type = "checkbox";
+    element.checked = checked;
+    element.addEventListener("change", () => onChange(element.checked));
+    return element;
+  };
+
+  const persist = (): void => {
+    savePrefs(prefs);
+    applyPrefs(prefs);
+  };
+
+  const appearance = section("Appearance");
+  row(
+    appearance,
+    "Theme",
+    select(
+      [
+        ["system", "System"],
+        ["light", "Light"],
+        ["dark", "Dark"],
+      ],
+      prefs.theme,
+      (value) => {
+        prefs.theme = value as Prefs["theme"];
+        persist();
+      },
+    ),
+  );
+  row(
+    appearance,
+    "Editor font",
+    select(
+      [
+        ["serif", "Serif"],
+        ["sans", "Sans"],
+        ["mono", "Mono"],
+      ],
+      prefs.font,
+      (value) => {
+        prefs.font = value as Prefs["font"];
+        persist();
+      },
+    ),
+  );
+
+  const sizeControl = h("div", "settings-control");
+  const size = h("input", "settings-range");
+  size.type = "range";
+  size.min = "13";
+  size.max = "22";
+  size.step = "0.5";
+  size.value = String(prefs.fontSize);
+  const sizeValue = h("span", "settings-value", `${prefs.fontSize}px`);
+  size.addEventListener("input", () => {
+    prefs.fontSize = Number(size.value);
+    sizeValue.textContent = `${prefs.fontSize}px`;
+    persist();
+  });
+  sizeControl.append(size, sizeValue);
+  row(appearance, "Font size", sizeControl);
+
+  row(
+    appearance,
+    "Line width",
+    select(
+      [
+        ["620", "Narrow"],
+        ["760", "Medium"],
+        ["860", "Wide"],
+        ["1020", "Full"],
+      ],
+      String(prefs.lineWidth),
+      (value) => {
+        prefs.lineWidth = Number(value);
+        persist();
+      },
+    ),
+  );
+
+  const editing = section("Editing");
+  row(
+    editing,
+    "Autosave",
+    select(
+      [
+        ["250", "250 ms"],
+        ["500", "500 ms"],
+        ["1000", "1 second"],
+      ],
+      String(prefs.autosave),
+      (value) => {
+        prefs.autosave = Number(value);
+        savePrefs(prefs);
+      },
+    ),
+  );
+  row(
+    editing,
+    "Spellcheck",
+    checkbox(prefs.spellcheck, (value) => {
+      prefs.spellcheck = value;
+      savePrefs(prefs);
+      editor?.setSpellcheck(value);
+    }),
+    "Browser spellchecking while you write.",
+  );
+  row(
+    editing,
+    "Line numbers",
+    checkbox(prefs.lineNumbers, (value) => {
+      prefs.lineNumbers = value;
+      persist();
+    }),
+  );
+
+  const files = section("Files");
+  const folderChoices: Array<[string, string]> = [
+    ["", "Compendium root"],
+    ["Inbox", "Inbox"],
+  ];
+  for (const folder of [...folders].sort((a, b) => a.localeCompare(b))) {
+    if (folder !== "Inbox") folderChoices.push([folder, folder]);
+  }
+  if (!folderChoices.some(([value]) => value === prefs.newNoteFolder)) {
+    folderChoices.unshift([prefs.newNoteFolder, prefs.newNoteFolder]);
+  }
+  row(
+    files,
+    "New notes go to",
+    select(folderChoices, prefs.newNoteFolder, (value) => {
+      prefs.newNoteFolder = value;
+      savePrefs(prefs);
+    }),
+  );
+  row(
+    files,
+    "Restore last note",
+    checkbox(prefs.restoreLast, (value) => {
+      prefs.restoreLast = value;
+      savePrefs(prefs);
+    }),
+    "Reopen the note you had open when Helio last quit.",
+  );
+
+  const compendium = section("Compendium");
+  const pathBlock = h("div", "settings-control settings-path-block");
+  pathBlock.append(h("span", "settings-path", info.root));
+  row(compendium, "Location", pathBlock);
+
+  const rebuild = h("button", "settings-btn", "Rebuild index");
+  rebuild.type = "button";
+  rebuild.addEventListener("click", () => void rebuildIndex());
+  row(
+    compendium,
+    "Index",
+    rebuild,
+    "Safe: deletes .helio/index.sqlite and re-reads every note.",
+  );
+
+  const openAnother = h("button", "settings-btn", "Open another compendium…");
+  openAnother.type = "button";
+  openAnother.addEventListener("click", () => {
+    closeSettings();
+    void pickVault();
+  });
+  row(compendium, "Switch", openAnother);
+
+  const about = section("About");
+  const aboutBox = h("div", "settings-about");
+  const version = h("div", "", "Helio 0.1.0");
+  aboutBox.append(
+    version,
+    h(
+      "div",
+      "",
+      "Core: helio-core 0.1.0 · App licence FSL-1.1-ALv2 · Core licence Apache-2.0",
+    ),
+    h("div", "", "No telemetry. Your notes never leave this machine."),
+  );
+  about.append(aboutBox);
+  void getVersion()
+    .then((value) => {
+      version.textContent = `Helio ${value}`;
+    })
+    .catch(() => {});
+}
+
+async function rebuildIndex(): Promise<void> {
+  if (!info) return;
+  closeSettings();
+  showSplash("Rebuilding the index…");
+  try {
+    const fresh = await api.rebuildIndex();
+    await enterVault(fresh);
+  } catch (error) {
+    renderWelcome(message(error));
+    toast(message(error));
   }
 }
 
@@ -1169,14 +1466,15 @@ function openPalette(mode: PaletteMode, folder: string | null = null): void {
   if (!shell) return;
   paletteMode = mode;
   paletteFolder = folder;
+  const noteFolder = folder ?? prefs.newNoteFolder;
   paletteIndex = 0;
   shell.palette.hidden = false;
   shell.paletteInput.value = "";
   shell.paletteInput.placeholder =
     mode === "new"
-      ? folder
-        ? `New note in ${folder}…`
-        : "New note title…"
+      ? noteFolder
+        ? `New note in ${noteFolder}…`
+        : "New note at the compendium root…"
       : mode === "folder"
         ? folder
           ? `New folder in ${folder}…`
@@ -1308,7 +1606,10 @@ async function submitPalette(): Promise<void> {
     if (!title) return;
     closePalette();
     try {
-      const created = await api.createNote(title, paletteFolder);
+      const created = await api.createNote(
+        title,
+        paletteFolder ?? prefs.newNoteFolder,
+      );
       registerNote({ path: created.path, title: created.title }, true);
       await openNote(created.path);
       editor?.focusEnd();
@@ -1329,6 +1630,11 @@ async function submitPalette(): Promise<void> {
 
 function bindGlobalKeys(): void {
   document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && shell && !shell.settings.hidden) {
+      event.preventDefault();
+      closeSettings();
+      return;
+    }
     if (event.key === "Escape" && graphOpen && (!shell || shell.palette.hidden)) {
       event.preventDefault();
       closeGraph();
@@ -1352,6 +1658,9 @@ function bindGlobalKeys(): void {
     } else if (key === "s") {
       event.preventDefault();
       void saveNow();
+    } else if (key === ",") {
+      event.preventDefault();
+      if (shell) openSettings();
     }
   });
 }
