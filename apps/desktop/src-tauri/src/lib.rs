@@ -48,6 +48,9 @@ struct VaultInfo {
     root: String,
     name: String,
     notes: Vec<NoteMeta>,
+    /// Every folder, including empty ones, so the sidebar can show a folder
+    /// that was just created before any note exists inside it.
+    folders: Vec<String>,
     stats: StatsDto,
     open_ms: f64,
     parsed: u64,
@@ -202,6 +205,7 @@ async fn open_vault(
             })
             .map_err(|e| e.to_string())?;
         let notes = index.note_list().map_err(|e| e.to_string())?;
+        let folders = index.vault().list_dirs().map_err(|e| e.to_string())?;
         let db_mb = index_size_mb(&index);
         let info = VaultInfo {
             root: index_root.display().to_string(),
@@ -210,6 +214,7 @@ async fn open_vault(
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_else(|| index_root.display().to_string()),
             notes: notes.iter().map(to_meta).collect(),
+            folders,
             stats: StatsDto {
                 notes: notes.len() as u64,
                 links: 0,
@@ -369,8 +374,38 @@ async fn save_note(
     .map_err(|e| e.to_string())?
 }
 
+/// Validates a folder path for creation. Hidden names and the directories the
+/// index ignores are reserved: a note inside them would silently vanish.
+fn clean_folder(folder: &str) -> Result<String, String> {
+    let rel = helio_core::vault::sanitize_rel(folder).map_err(|e| e.to_string())?;
+    for part in rel.split('/') {
+        if part.starts_with('.') || helio_core::vault::DEFAULT_IGNORE_DIRS.contains(&part) {
+            return Err(format!("“{part}” is reserved"));
+        }
+    }
+    Ok(rel)
+}
+
 #[tauri::command]
-async fn create_note(title: String, state: State<'_, AppState>) -> Result<NoteContent, String> {
+async fn create_folder(path: String, state: State<'_, AppState>) -> Result<String, String> {
+    let session = state.session.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let guard = session.lock().map_err(|_| "compendium lock poisoned")?;
+        let s = guard.as_ref().ok_or("no compendium is open")?;
+        let rel = clean_folder(&path)?;
+        std::fs::create_dir_all(s.vault.root().join(&rel)).map_err(|e| e.to_string())?;
+        Ok::<_, String>(rel)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn create_note(
+    title: String,
+    folder: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<NoteContent, String> {
     let session = state.session.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let mut guard = session.lock().map_err(|_| "compendium lock poisoned")?;
@@ -384,10 +419,14 @@ async fn create_note(title: String, state: State<'_, AppState>) -> Result<NoteCo
             return Err("the note needs a title".to_string());
         }
 
-        let mut rel = format!("Inbox/{title}.md");
+        let dir = match folder.as_deref().map(str::trim) {
+            Some(f) if !f.is_empty() => clean_folder(f)?,
+            _ => "Inbox".to_string(),
+        };
+        let mut rel = format!("{dir}/{title}.md");
         let mut suffix = 2;
         while s.vault.root().join(&rel).exists() {
-            rel = format!("Inbox/{title} {suffix}.md");
+            rel = format!("{dir}/{title} {suffix}.md");
             suffix += 1;
         }
         let contents = format!("# {title}\n\n");
@@ -593,6 +632,7 @@ pub fn run() {
             save_note,
             create_note,
             create_note_at,
+            create_folder,
             search,
             backlinks,
             outgoing,
@@ -731,9 +771,11 @@ fn open(vault: &Path) -> Result<Index> {
 | Keys | Action |
 |---|---|
 | ⌘K | Quick open |
-| ⌘⇧F | Search the vault |
+| ⌘⇧F | Search the compendium |
 | ⌘N | New note |
+| ⌘⇧N | New folder |
 | ⌘S | Save now |
+| Click / ⌥-click | Follow a wiki link / edit it |
 | Esc | Close the palette |
 
 Back to [[Welcome]].

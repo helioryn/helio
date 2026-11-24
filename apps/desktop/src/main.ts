@@ -90,7 +90,14 @@ let editor: NoteEditor | null = null;
 
 let notes: NoteMeta[] = [];
 let byPath = new Map<string, NoteMeta>();
+let byPathLower = new Map<string, NoteMeta>();
 let byTitle = new Map<string, NoteMeta>();
+/// Every folder in the compendium, including empty ones.
+let folders = new Set<string>();
+/// Folders whose children are rendered. Persisted per compendium.
+let expanded = new Set<string>();
+let treeDirty = true;
+let cachedTree: TreeFolder | null = null;
 let current: NoteContent | null = null;
 let openSequence = 0;
 let lineEnding = "\n";
@@ -106,9 +113,12 @@ let pendingVaultPaths = new Set<string>();
 let hits: SearchHit[] = [];
 let query = "";
 
-let paletteMode: "open" | "new" = "open";
+type PaletteMode = "open" | "new" | "folder";
+let paletteMode: PaletteMode = "open";
 let paletteItems: NoteMeta[] = [];
 let paletteIndex = 0;
+/// Folder the palette's "new note" or "new folder" will land in.
+let paletteFolder: string | null = null;
 
 let splashFill: HTMLElement | null = null;
 let splashLabel: HTMLElement | null = null;
@@ -246,7 +256,12 @@ async function enterVault(next: VaultInfo): Promise<void> {
   info = next;
   notes = [...next.notes];
   byPath = new Map(notes.map((n) => [n.path, n]));
-  byTitle = new Map(notes.map((n) => [n.title.toLowerCase(), n]));
+  rebuildIndexes();
+  folders = new Set(next.folders);
+  for (const note of notes) addDir(folderOf(note.path));
+  loadExpanded();
+  treeDirty = true;
+  cachedTree = null;
   hits = [];
   query = "";
 
@@ -298,7 +313,10 @@ function shellTemplate(): string {
       </div>
       <div class="sidebar-foot">
         <span data-ref="sidebarStatus"></span>
-        <button class="ghost-btn" data-action="new-note">New note</button>
+        <div class="foot-actions">
+          <button class="ghost-btn" data-action="new-folder" title="New folder">Folder</button>
+          <button class="ghost-btn" data-action="new-note">New note</button>
+        </div>
       </div>
     </aside>
 
@@ -386,7 +404,10 @@ function renderShell(): void {
   };
 
   shell.vaultName.textContent = info?.name ?? "Helio";
-  editor = new NoteEditor(shell.editorHost, onEditorChange);
+  editor = new NoteEditor(shell.editorHost, onEditorChange, {
+    onOpenLink: (target) => void followWikiLink(target),
+    isResolved: (target) => findNote(target) !== undefined,
+  });
   shell.emptyState.hidden = true;
 
   shell.search.addEventListener("input", () => {
@@ -414,6 +435,9 @@ function renderShell(): void {
         break;
       case "new-note":
         openPalette("new");
+        break;
+      case "new-folder":
+        openPalette("folder");
         break;
     }
   });
@@ -449,31 +473,201 @@ function scheduleSearch(): void {
   }, 140);
 }
 
+interface TreeFolder {
+  name: string;
+  path: string;
+  folders: TreeFolder[];
+  notes: NoteMeta[];
+  /// Notes in this folder and everything below it.
+  count: number;
+}
+
+function addDir(path: string): void {
+  let dir = path;
+  while (dir) {
+    folders.add(dir);
+    dir = folderOf(dir);
+  }
+}
+
+function addFolderChain(filePath: string): void {
+  addDir(folderOf(filePath));
+}
+
+function expandedKey(): string {
+  return `helio:expanded:${info?.root ?? ""}`;
+}
+
+function loadExpanded(): void {
+  try {
+    const raw = localStorage.getItem(expandedKey());
+    const parsed: unknown = raw ? JSON.parse(raw) : [];
+    expanded = new Set(
+      Array.isArray(parsed)
+        ? parsed.filter((value): value is string => typeof value === "string")
+        : [],
+    );
+  } catch {
+    expanded = new Set();
+  }
+}
+
+function saveExpanded(): void {
+  localStorage.setItem(expandedKey(), JSON.stringify([...expanded]));
+}
+
+function expandAncestors(filePath: string): void {
+  let dir = folderOf(filePath);
+  let changed = false;
+  while (dir) {
+    if (!expanded.has(dir)) {
+      expanded.add(dir);
+      changed = true;
+    }
+    dir = folderOf(dir);
+  }
+  if (changed) saveExpanded();
+}
+
 function renderList(): void {
   if (!shell) return;
   const needle = query.trim().toLowerCase();
-  const filtered = needle
-    ? notes.filter(
-        (n) =>
-          n.title.toLowerCase().includes(needle) ||
-          n.path.toLowerCase().includes(needle),
-      )
-    : notes;
-  const shown = filtered.slice(0, 300);
-  shell.list.replaceChildren(...shown.map(noteButton));
-  shell.sidebarStatus.textContent = needle
-    ? `${formatNumber(filtered.length)} match${filtered.length === 1 ? "" : "es"}`
-    : `${formatNumber(notes.length)} notes`;
+
+  // Filtering shows a flat result list; the tree is for browsing.
+  if (needle) {
+    const filtered = notes.filter(
+      (n) =>
+        n.title.toLowerCase().includes(needle) ||
+        n.path.toLowerCase().includes(needle),
+    );
+    shell.list.replaceChildren(
+      ...filtered.slice(0, 300).map((n) => noteButton(n, 0, true)),
+    );
+    shell.sidebarStatus.textContent = `${formatNumber(filtered.length)} match${
+      filtered.length === 1 ? "" : "es"
+    }`;
+    return;
+  }
+
+  if (treeDirty || !cachedTree) {
+    cachedTree = buildTree();
+    treeDirty = false;
+  }
+  const nodes: HTMLElement[] = [];
+  renderTree(cachedTree, 0, nodes);
+  if (nodes.length === 0) {
+    nodes.push(h("div", "rail-empty", "No notes yet. Press ⌘N to start one."));
+  }
+  shell.list.replaceChildren(...nodes);
+  shell.sidebarStatus.textContent = `${formatNumber(notes.length)} notes`;
 }
 
-function noteButton(meta: NoteMeta): HTMLButtonElement {
+function buildTree(): TreeFolder {
+  const root: TreeFolder = { name: "", path: "", folders: [], notes: [], count: 0 };
+  const map = new Map<string, TreeFolder>([["", root]]);
+
+  const ensure = (path: string): TreeFolder => {
+    const hit = map.get(path);
+    if (hit) return hit;
+    const parentPath = folderOf(path);
+    const parent = ensure(parentPath);
+    const node: TreeFolder = {
+      name: path.slice(parentPath ? parentPath.length + 1 : 0),
+      path,
+      folders: [],
+      notes: [],
+      count: 0,
+    };
+    parent.folders.push(node);
+    map.set(path, node);
+    return node;
+  };
+
+  for (const folder of folders) ensure(folder);
+  for (const note of notes) ensure(folderOf(note.path)).notes.push(note);
+
+  const finalize = (node: TreeFolder): number => {
+    node.folders.sort((a, b) =>
+      a.name.localeCompare(b.name, undefined, { sensitivity: "base" }),
+    );
+    node.notes.sort((a, b) =>
+      a.title.localeCompare(b.title, undefined, { sensitivity: "base" }),
+    );
+    let count = node.notes.length;
+    for (const child of node.folders) count += finalize(child);
+    node.count = count;
+    return count;
+  };
+  finalize(root);
+  return root;
+}
+
+function renderTree(node: TreeFolder, depth: number, out: HTMLElement[]): void {
+  for (const child of node.folders) {
+    out.push(folderRow(child, depth));
+    if (expanded.has(child.path)) renderTree(child, depth + 1, out);
+  }
+  const cap = 300;
+  for (const note of node.notes.slice(0, cap)) out.push(noteButton(note, depth, false));
+  if (node.notes.length > cap) {
+    out.push(
+      h(
+        "div",
+        "rail-empty",
+        `… ${formatNumber(node.notes.length - cap)} more — use search`,
+      ),
+    );
+  }
+}
+
+function folderRow(node: TreeFolder, depth: number): HTMLElement {
+  const row = h("div", "folder-row");
+  row.style.paddingLeft = `${depth * 12}px`;
+
+  const main = h("button", "folder-main");
+  main.type = "button";
+  const open = expanded.has(node.path);
+  main.append(h("span", "folder-chevron", open ? "▾" : "▸"));
+  main.append(h("span", "folder-name", node.name));
+  if (node.count > 0) {
+    main.append(h("span", "folder-count", formatNumber(node.count)));
+  }
+  main.title = node.path;
+  main.addEventListener("click", () => toggleFolder(node.path));
+
+  const add = h("button", "folder-add", "＋");
+  add.type = "button";
+  add.title = `New note in ${node.path}`;
+  add.setAttribute("aria-label", `New note in ${node.path}`);
+  add.addEventListener("click", (event) => {
+    event.stopPropagation();
+    openPalette("new", node.path);
+  });
+
+  row.append(main, add);
+  return row;
+}
+
+function toggleFolder(path: string): void {
+  if (expanded.has(path)) expanded.delete(path);
+  else expanded.add(path);
+  saveExpanded();
+  renderList();
+}
+
+function noteButton(
+  meta: NoteMeta,
+  depth = 0,
+  showFolder = false,
+): HTMLButtonElement {
   const button = h("button", "note-item");
   button.type = "button";
   button.dataset.path = meta.path;
   if (current?.path === meta.path) button.classList.add("active");
+  if (depth > 0) button.style.paddingLeft = `${8 + depth * 12}px`;
   button.append(h("span", "note-item-title", meta.title));
   const folder = folderOf(meta.path);
-  if (folder) button.append(h("span", "note-item-path", folder));
+  if (showFolder && folder) button.append(h("span", "note-item-path", folder));
   button.addEventListener("click", () => void openNote(meta.path));
   return button;
 }
@@ -542,6 +736,7 @@ async function openNote(path: string, opts: { focus?: boolean } = {}): Promise<v
     }
     document.title = `${content.title} — Helio`;
     localStorage.setItem(lastKey(), path);
+    expandAncestors(content.path);
 
     renderList();
     renderHits();
@@ -674,31 +869,53 @@ function renderOutgoing(links: Link[]): void {
 
     if (link.resolved) {
       row.addEventListener("click", () => {
-        const match =
-          byTitle.get(link.target.toLowerCase()) ??
-          byPath.get(`${link.target.toLowerCase()}.md`);
+        const match = findNote(link.target);
         if (match) void openNote(match.path);
-        else toast(`Could not find ${link.target}`);
+        else void followWikiLink(link.target);
       });
     } else {
       row.append(h("span", "make", "create"));
-      row.addEventListener("click", () => void createFromLink(link.target));
+      row.addEventListener("click", () => void followWikiLink(link.target));
     }
     rows.push(row);
   }
   shell.outgoing.replaceChildren(...rows);
 }
 
-async function createFromLink(target: string): Promise<void> {
+/// Finds a note by title, then by path, case-insensitively.
+function findNote(target: string): NoteMeta | undefined {
+  const lower = target.trim().toLowerCase();
+  if (!lower) return undefined;
+  const byTitleHit = byTitle.get(lower);
+  if (byTitleHit) return byTitleHit;
+  return byPathLower.get(lower.endsWith(".md") ? lower : `${lower}.md`);
+}
+
+const ATTACHMENT_RE =
+  /\.(png|jpe?g|gif|webp|avif|svg|pdf|mp4|mov|m4v|mp3|wav|ogg|zip|tar|gz)$/i;
+
+/// Follows a link from the editor or the rail. A missing target is created at
+/// the exact path the link names, so the link resolves immediately.
+async function followWikiLink(rawTarget: string): Promise<void> {
+  const target = rawTarget.replace(/\\/g, "/").trim();
+  if (!target) return;
+
+  const existing = findNote(target);
+  if (existing) {
+    await openNote(existing.path);
+    return;
+  }
+  if (ATTACHMENT_RE.test(target)) {
+    toast(`“${target}” is an attachment; previews are not built yet.`);
+    return;
+  }
   try {
     const created = await api.createNoteAt(target);
-    const meta: NoteMeta = { path: created.path, title: created.title };
-    byPath.set(meta.path, meta);
-    rebuildIndexes();
-    renderList();
+    registerNote({ path: created.path, title: created.title }, true);
     await openNote(created.path);
     if (current) void loadRail(current.path);
     void refreshStats();
+    toast(`Created ${created.path}`);
   } catch (error) {
     toast(`Could not create ${target}: ${message(error)}`);
   }
@@ -770,6 +987,7 @@ async function flushExternal(): Promise<void> {
       const previous = byPath.get(meta.path);
       if (!previous || previous.title !== meta.title) {
         byPath.set(meta.path, meta);
+        addFolderChain(meta.path);
         changed = true;
       }
     }
@@ -818,18 +1036,39 @@ function rebuildIndexes(): void {
     a.title.localeCompare(b.title, undefined, { sensitivity: "base" }),
   );
   byTitle = new Map(notes.map((n) => [n.title.toLowerCase(), n]));
+  byPathLower = new Map(notes.map((n) => [n.path.toLowerCase(), n]));
+  treeDirty = true;
+  editor?.refreshWikiLinks();
+}
+
+/// Adds a note to the in-memory model without re-reading the vault.
+function registerNote(meta: NoteMeta, expand: boolean): void {
+  byPath.set(meta.path, meta);
+  addFolderChain(meta.path);
+  rebuildIndexes();
+  if (expand) expandAncestors(meta.path);
+  renderList();
 }
 
 /* --------------------------------------------------------------- palette */
 
-function openPalette(mode: "open" | "new"): void {
+function openPalette(mode: PaletteMode, folder: string | null = null): void {
   if (!shell) return;
   paletteMode = mode;
+  paletteFolder = folder;
   paletteIndex = 0;
   shell.palette.hidden = false;
   shell.paletteInput.value = "";
   shell.paletteInput.placeholder =
-    mode === "new" ? "New note title…" : "Jump to a note…";
+    mode === "new"
+      ? folder
+        ? `New note in ${folder}…`
+        : "New note title…"
+      : mode === "folder"
+        ? folder
+          ? `New folder in ${folder}…`
+          : "New folder name…"
+        : "Jump to a note…";
   renderPalette();
   shell.paletteInput.focus();
 }
@@ -863,14 +1102,19 @@ function renderPalette(): void {
   if (!shell) return;
   const needle = shell.paletteInput.value.trim().toLowerCase();
 
-  if (paletteMode === "new") {
+  if (paletteMode === "new" || paletteMode === "folder") {
     paletteItems = [];
+    const isNote = paletteMode === "new";
     const typed = shell.paletteInput.value.trim();
     const row = h("button", "palette-item active");
     row.type = "button";
     row.append(
-      h("span", "title", typed.length > 0 ? typed : "Untitled"),
-      h("span", "hint", typed.length > 0 ? "↵ create" : "type a title"),
+      h("span", "title", typed.length > 0 ? typed : isNote ? "Untitled" : "New folder"),
+      h(
+        "span",
+        "hint",
+        typed.length > 0 ? "↵ create" : isNote ? "type a title" : "type a name",
+      ),
     );
     row.addEventListener("click", () => void submitPalette());
     shell.paletteList.replaceChildren(row);
@@ -925,16 +1169,34 @@ function onPaletteKey(event: KeyboardEvent): void {
 
 async function submitPalette(): Promise<void> {
   if (!shell) return;
+
+  if (paletteMode === "folder") {
+    const name = shell.paletteInput.value.trim();
+    if (!name) return;
+    const path = paletteFolder ? `${paletteFolder}/${name}` : name;
+    closePalette();
+    try {
+      const created = await api.createFolder(path);
+      addDir(created);
+      if (paletteFolder) expanded.add(paletteFolder);
+      expanded.add(created);
+      treeDirty = true;
+      saveExpanded();
+      renderList();
+      toast(`Created folder ${created}`);
+    } catch (error) {
+      toast(`Could not create the folder: ${message(error)}`);
+    }
+    return;
+  }
+
   if (paletteMode === "new") {
     const title = shell.paletteInput.value.trim();
     if (!title) return;
     closePalette();
     try {
-      const created = await api.createNote(title);
-      const meta: NoteMeta = { path: created.path, title: created.title };
-      byPath.set(meta.path, meta);
-      rebuildIndexes();
-      renderList();
+      const created = await api.createNote(title, paletteFolder);
+      registerNote({ path: created.path, title: created.title }, true);
       await openNote(created.path);
       editor?.focusEnd();
       void refreshStats();
@@ -963,6 +1225,9 @@ function bindGlobalKeys(): void {
     } else if (key === "f" && event.shiftKey) {
       event.preventDefault();
       focusSearch();
+    } else if (key === "n" && event.shiftKey) {
+      event.preventDefault();
+      openPalette("folder");
     } else if (key === "n") {
       event.preventDefault();
       openPalette("new");

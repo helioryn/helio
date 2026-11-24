@@ -45,18 +45,25 @@ Built so far:
 
 The desktop shell (`apps/desktop`) is a Tauri 2 window over the same core:
 
-- Three panes: note list with title filtering, the editor, and a rail with
-  backlinks, outgoing links and live compendium stats.
-- Full-text search in the sidebar with highlighted snippets, plus ⌘K quick open.
+- Three panes: a collapsible folder tree with per-folder note counts, the
+  editor, and a rail with backlinks, outgoing links and live compendium stats.
+  Folders are created from the footer or with **＋** on a folder row, which also
+  creates a note inside it.
+- Full-text search in the sidebar with highlighted snippets, plus ⌘K quick open,
+  ⌘N new note and ⌘⇧N new folder.
 - CodeMirror 6 Markdown source editing, autosaved 500 ms after the last
-  keystroke, with an atomic write and an immediate one-note reindex.
+  keystroke, with an atomic write and an immediate one-note reindex. Wiki links
+  are styled in place and clickable; ⌥-click puts the caret inside one.
 - External edits (iCloud, git, another editor) arrive through the watcher and
   reconcile in place, without a full rescan.
 - First run offers a generated sample compendium; any Markdown folder —
   including an existing Obsidian vault — works.
 
-Not built yet: live preview, graph view, tabs, rename, sync/CRDT, plugins,
-mobile.
+Clicking a wiki link opens the note; if it does not exist yet, Helio creates it
+at the path the link names. Attachments are recognised but not previewed.
+
+Not built yet: moving existing notes between folders, live preview, graph view,
+tabs, rename, sync/CRDT, plugins, mobile.
 
 ## Layout
 

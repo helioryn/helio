@@ -242,6 +242,75 @@ kbd {
   gap: 1px;
 }
 
+.sidebar-foot .foot-actions {
+  display: flex;
+  gap: 2px;
+}
+
+.folder-row {
+  display: flex;
+  align-items: center;
+  border-radius: 6px;
+}
+
+.folder-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 6px;
+  border-radius: 6px;
+  text-align: left;
+  color: var(--fg-dim);
+  font-size: 13px;
+}
+.folder-main:hover {
+  background: var(--bg-hover);
+  color: var(--fg);
+}
+
+.folder-chevron {
+  flex: none;
+  width: 12px;
+  font-size: 10px;
+  color: var(--fg-dim);
+}
+.folder-main:hover .folder-chevron {
+  color: var(--accent);
+}
+
+.folder-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.folder-count {
+  flex: none;
+  font-size: 10.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.folder-add {
+  flex: none;
+  padding: 2px 6px;
+  border-radius: 4px;
+  color: var(--muted);
+  opacity: 0;
+  font-size: 13px;
+  line-height: 1;
+}
+.folder-row:hover .folder-add {
+  opacity: 1;
+}
+.folder-add:hover {
+  color: var(--accent);
+  background: var(--bg-hover);
+}
+
 .note-item {
   display: flex;
   align-items: baseline;

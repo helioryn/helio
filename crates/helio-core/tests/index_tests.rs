@@ -231,6 +231,29 @@ fn ignored_directories_are_not_indexed() {
 }
 
 #[test]
+fn list_dirs_includes_empty_folders_and_skips_noise() {
+    let dir = vault();
+    let root = dir.path();
+    write(root, "Projects/Plan.md", "# Plan\n");
+    fs::create_dir_all(root.join("Projects/Archive")).unwrap();
+    fs::create_dir_all(root.join("Empty")).unwrap();
+    fs::create_dir_all(root.join(".obsidian")).unwrap();
+    fs::create_dir_all(root.join("node_modules/pkg")).unwrap();
+
+    let vault = helio_core::Vault::open(root).unwrap();
+    let dirs = vault.list_dirs().unwrap();
+    assert!(dirs.contains(&"Projects".to_string()));
+    assert!(dirs.contains(&"Projects/Archive".to_string()));
+    assert!(
+        dirs.contains(&"Empty".to_string()),
+        "empty folders must be listed: {dirs:?}"
+    );
+    assert!(!dirs
+        .iter()
+        .any(|d| d.contains("obsidian") || d.contains("node_modules")));
+}
+
+#[test]
 fn reset_rebuilds_from_markdown() {
     let dir = vault();
     let root = dir.path();

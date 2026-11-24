@@ -19,6 +19,7 @@ export interface VaultInfo {
   root: string;
   name: string;
   notes: NoteMeta[];
+  folders: string[];
   stats: Stats;
   open_ms: number;
   parsed: number;
@@ -75,7 +76,9 @@ export const api = {
   readNote: (path: string) => invoke<NoteContent>("read_note", { path }),
   saveNote: (path: string, contents: string) =>
     invoke<SaveResult>("save_note", { path, contents }),
-  createNote: (title: string) => invoke<NoteContent>("create_note", { title }),
+  createNote: (title: string, folder: string | null = null) =>
+    invoke<NoteContent>("create_note", { title, folder }),
+  createFolder: (path: string) => invoke<string>("create_folder", { path }),
   createNoteAt: (target: string) => invoke<NoteContent>("create_note_at", { target }),
   search: (text: string, tag: string | null = null, limit = 50) =>
     invoke<SearchHit[]>("search", { text, tag, limit }),

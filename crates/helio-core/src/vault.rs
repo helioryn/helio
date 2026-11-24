@@ -156,6 +156,31 @@ impl Vault {
         Ok(files)
     }
 
+    /// Every folder in the vault, including empty ones. The index only knows
+    /// notes, so the sidebar needs this to show a folder created a moment ago.
+    pub fn list_dirs(&self) -> Result<Vec<String>> {
+        let mut out = Vec::new();
+        let walker = WalkDir::new(&self.root)
+            .follow_links(false)
+            .sort_by_file_name()
+            .into_iter()
+            .filter_entry(|e| self.should_descend(e));
+        for entry in walker {
+            let entry = match entry {
+                Ok(e) => e,
+                Err(_) => continue,
+            };
+            if entry.depth() == 0 || !entry.file_type().is_dir() {
+                continue;
+            }
+            if let Some(rel) = relative_path(&self.root, entry.path()) {
+                out.push(rel);
+            }
+        }
+        out.sort();
+        Ok(out)
+    }
+
     fn should_descend(&self, entry: &DirEntry) -> bool {
         if entry.depth() == 0 {
             return true;
