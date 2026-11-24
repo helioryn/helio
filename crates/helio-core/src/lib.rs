@@ -1,0 +1,17 @@
+//! Helio's UI-free core.
+//!
+//! Shells (Tauri today, UniFFI-bound Swift/Kotlin later) own presentation. This
+//! crate owns the vault: discovery, parsing, the SQLite/FTS5 index, the link
+//! graph and search. It never opens a window and never touches the network.
+
+pub mod error;
+pub mod index;
+pub mod parse;
+pub mod search;
+pub mod vault;
+
+pub use error::{Error, Result};
+pub use index::{Index, IndexOptions, IndexStats, NoteRow, Progress, Stage, SyncStats, Timings};
+pub use parse::{Block, BlockKind, Frontmatter, Heading, LinkKind, LinkRef, ParsedNote};
+pub use search::{SearchHit, SearchQuery};
+pub use vault::{DiscoveredFile, Vault, VaultConfig};

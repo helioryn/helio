@@ -1,0 +1,33 @@
+[workspace]
+resolver = "2"
+members = ["crates/helio-core", "crates/helio-bench"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+license = "Apache-2.0"
+
+[workspace.dependencies]
+helio-core = { path = "crates/helio-core" }
+blake3 = "1.8"
+pulldown-cmark = "0.13"
+rayon = "1.12"
+rusqlite = { version = "0.43", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+walkdir = "2.5"
+clap = { version = "4", features = ["derive"] }
+libc = "0.2"
+
+# Numbers come from this build; keep optimisation settings in one place so the
+# harness and the library it measures are always compiled identically.
+[profile.release]
+lto = "thin"
+codegen-units = 1
+
+[profile.bench]
+inherits = "release"
+lto = "thin"
+codegen-units = 1

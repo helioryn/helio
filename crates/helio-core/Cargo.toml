@@ -1,0 +1,18 @@
+[package]
+name = "helio-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Helio's UI-free core: vault scanning, Markdown parsing, indexing, search, link graph."
+
+[dev-dependencies]
+tempfile = "3"
+
+[dependencies]
+blake3.workspace = true
+pulldown-cmark.workspace = true
+rayon.workspace = true
+rusqlite.workspace = true
+thiserror.workspace = true
+walkdir.workspace = true

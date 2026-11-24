@@ -1,0 +1,21 @@
+use std::path::PathBuf;
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("vault not found: {0}")]
+    MissingVault(PathBuf),
+
+    #[error("io error: {0}")]
+    Io(#[from] std::io::Error),
+
+    #[error("index error: {0}")]
+    Sqlite(#[from] rusqlite::Error),
+
+    #[error("index schema v{found} is newer than this build (supports v{supported}); delete .helio/ or upgrade")]
+    SchemaTooNew { found: i64, supported: i64 },
+
+    #[error("query error: {0}")]
+    Query(String),
+}
+
+pub type Result<T, E = Error> = std::result::Result<T, E>;

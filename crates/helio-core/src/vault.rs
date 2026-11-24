@@ -1,0 +1,216 @@
+//! Vault discovery: finding the Markdown files that make up a vault.
+
+use crate::error::{Error, Result};
+use rayon::prelude::*;
+use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
+use walkdir::{DirEntry, WalkDir};
+
+/// Directory names never indexed. `.obsidian` holds Obsidian's config, `.helio`
+/// holds our own index, and the rest are VCS/tooling noise that can be huge.
+/// Vault-local directory holding the disposable index.
+pub const INDEX_DIR: &str = ".helio";
+
+pub const DEFAULT_IGNORE_DIRS: &[&str] = &[
+    ".obsidian",
+    ".helio",
+    ".git",
+    ".hg",
+    ".svn",
+    ".trash",
+    "node_modules",
+    ".venv",
+    "target",
+];
+
+#[derive(Debug, Clone)]
+pub struct VaultConfig {
+    /// Directory names skipped at any depth.
+    pub ignore_dirs: Vec<String>,
+    /// Only files with these extensions are notes (lowercase, no dot).
+    pub extensions: Vec<String>,
+    /// Files larger than this are skipped and counted, rather than attempting a
+    /// multi-gigabyte read. A 20 MB note must still index comfortably.
+    pub max_file_bytes: u64,
+}
+
+impl Default for VaultConfig {
+    fn default() -> Self {
+        Self {
+            ignore_dirs: DEFAULT_IGNORE_DIRS.iter().map(|s| s.to_string()).collect(),
+            extensions: vec!["md".to_string()],
+            max_file_bytes: 64 * 1024 * 1024,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct DiscoveredFile {
+    /// Vault-relative path with forward slashes, e.g. `Projects/Plan.md`.
+    pub rel: String,
+    pub path: PathBuf,
+    pub size: u64,
+    /// Modification time in nanoseconds since the Unix epoch.
+    pub mtime_ns: i64,
+}
+
+#[derive(Debug, Clone)]
+pub struct Vault {
+    root: PathBuf,
+    config: VaultConfig,
+}
+
+impl Vault {
+    pub fn open(root: impl Into<PathBuf>) -> Result<Self> {
+        Self::with_config(root, VaultConfig::default())
+    }
+
+    pub fn with_config(root: impl Into<PathBuf>, config: VaultConfig) -> Result<Self> {
+        let root = root.into();
+        if !root.is_dir() {
+            return Err(Error::MissingVault(root));
+        }
+        // Absolutise without resolving symlinks: the user picked this path and
+        // the same vault must hash to the same identity when reopened.
+        let root = if root.is_absolute() {
+            root
+        } else {
+            std::env::current_dir()?.join(root)
+        };
+        Ok(Self { root, config })
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    pub fn config(&self) -> &VaultConfig {
+        &self.config
+    }
+
+    /// Creates the `.helio` directory. Kept out of `open` so that callers that
+    /// only browse a vault never write to it.
+    pub fn ensure_index_dir(&self) -> Result<PathBuf> {
+        let dir = self.root.join(INDEX_DIR);
+        std::fs::create_dir_all(&dir)?;
+        Ok(dir)
+    }
+
+    pub fn index_dir(&self) -> PathBuf {
+        self.root.join(INDEX_DIR)
+    }
+
+    pub fn db_path(&self) -> PathBuf {
+        self.root.join(INDEX_DIR).join("index.sqlite")
+    }
+
+    /// Walks the vault and stats every candidate file in parallel.
+    ///
+    /// The walk itself is sequential because directory entries have to be read
+    /// sequentially anyway; the `stat` calls are the expensive part and are
+    /// spread across cores. Results are sorted by path so runs are comparable.
+    pub fn discover(&self) -> Result<Vec<DiscoveredFile>> {
+        let mut paths: Vec<PathBuf> = Vec::new();
+
+        let walker = WalkDir::new(&self.root)
+            .follow_links(false)
+            .sort_by_file_name()
+            .into_iter()
+            .filter_entry(|e| self.should_descend(e));
+
+        for entry in walker {
+            let entry = match entry {
+                Ok(e) => e,
+                Err(_) => continue,
+            };
+            if !entry.file_type().is_file() {
+                continue;
+            }
+            if !self.is_note_path(entry.path()) {
+                continue;
+            }
+            paths.push(entry.into_path());
+        }
+
+        let mut files: Vec<DiscoveredFile> = paths
+            .par_iter()
+            .filter_map(|path| {
+                let meta = std::fs::metadata(path).ok()?;
+                if !meta.is_file() {
+                    return None;
+                }
+                if meta.len() > self.config.max_file_bytes {
+                    return None;
+                }
+                let rel = relative_path(&self.root, path)?;
+                Some(DiscoveredFile {
+                    rel,
+                    path: path.clone(),
+                    size: meta.len(),
+                    mtime_ns: mtime_ns(&meta),
+                })
+            })
+            .collect();
+
+        files.sort_by(|a, b| a.rel.cmp(&b.rel));
+        Ok(files)
+    }
+
+    fn should_descend(&self, entry: &DirEntry) -> bool {
+        if entry.depth() == 0 {
+            return true;
+        }
+        let name = entry.file_name().to_string_lossy();
+        if name.starts_with('.') {
+            return false;
+        }
+        !self.config.ignore_dirs.iter().any(|d| d == &*name)
+    }
+
+    fn is_note_path(&self, path: &Path) -> bool {
+        let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+            return false;
+        };
+        let ext = ext.to_ascii_lowercase();
+        self.config.extensions.iter().any(|e| e == &ext)
+    }
+
+    pub fn read(&self, rel: &str) -> Result<String> {
+        self.read_file(&self.root.join(rel))
+    }
+
+    /// Reads a note as UTF-8. Invalid sequences become replacement characters
+    /// instead of failing the whole index, which is what a text editor should do.
+    pub fn read_file(&self, path: &Path) -> Result<String> {
+        let bytes = std::fs::read(path)?;
+        Ok(match String::from_utf8(bytes) {
+            Ok(s) => s,
+            Err(e) => String::from_utf8_lossy(e.as_bytes()).into_owned(),
+        })
+    }
+}
+
+fn relative_path(root: &Path, path: &Path) -> Option<String> {
+    let rel = path.strip_prefix(root).ok()?;
+    let mut out = String::with_capacity(rel.as_os_str().len());
+    for (i, part) in rel.components().enumerate() {
+        if i > 0 {
+            out.push('/');
+        }
+        out.push_str(&part.as_os_str().to_string_lossy());
+    }
+    Some(out)
+}
+
+pub fn mtime_ns(meta: &std::fs::Metadata) -> i64 {
+    meta.modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos().min(i64::MAX as u128) as i64)
+        .unwrap_or(0)
+}
+
+/// Path of a note relative to a vault root, with forward slashes.
+pub fn rel_path(root: &Path, path: &Path) -> Option<String> {
+    relative_path(root, path)
+}
