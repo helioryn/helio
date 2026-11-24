@@ -1,0 +1,23 @@
+# Rust
+target/
+**/*.rs.bk
+*.pdb
+
+# Swift / Xcode
+.build/
+DerivedData/
+*.xcodeproj/xcuserdata/
+.swiftpm/
+
+# Benchmark artifacts — vaults and reports are generated, never committed.
+bench/vaults/
+bench/out/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+
+# Editors and OS
+.DS_Store
+.idea/
+.vscode/
+*.swp
