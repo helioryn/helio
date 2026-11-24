@@ -26,7 +26,7 @@ Full numbers, methodology and caveats: [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md
 
 Built so far:
 
-- **Vault scan** — parallel discovery, hidden/tooling directories skipped,
+- **Compendium scan** — parallel discovery, hidden/tooling directories skipped,
   oversized files capped, note paths normalised to forward slashes.
 - **Markdown parse** — one pass over `pulldown-cmark`: frontmatter, headings,
   wiki links and embeds, Markdown links, tags, block boundaries, block ids,
@@ -40,20 +40,20 @@ Built so far:
   another editor), with the index's own `.helio/` writes filtered out.
 - **Save path** — `Index::save_note` writes atomically and reindexes one note
   before returning; an in-app save is searchable in ~5 ms at 50k notes.
-- **Benchmark harness** — deterministic 1k/10k/50k vault generator plus
+- **Benchmark harness** — deterministic 1k/10k/50k note-folder generator plus
   adversarial notes, timed stages, and the gate above.
 
 The desktop shell (`apps/desktop`) is a Tauri 2 window over the same core:
 
 - Three panes: note list with title filtering, the editor, and a rail with
-  backlinks, outgoing links and live vault stats.
+  backlinks, outgoing links and live compendium stats.
 - Full-text search in the sidebar with highlighted snippets, plus ⌘K quick open.
 - CodeMirror 6 Markdown source editing, autosaved 500 ms after the last
   keystroke, with an atomic write and an immediate one-note reindex.
 - External edits (iCloud, git, another editor) arrive through the watcher and
   reconcile in place, without a full rescan.
-- First run offers a generated sample vault; any Markdown folder — including an
-  existing Obsidian vault — works.
+- First run offers a generated sample compendium; any Markdown folder —
+  including an existing Obsidian vault — works.
 
 Not built yet: live preview, graph view, tabs, rename, sync/CRDT, plugins,
 mobile.
@@ -62,8 +62,8 @@ mobile.
 
 ```
 crates/
-  helio-core/       Rust core: vault, parse, index, search, watcher. Apache-2.0.
-  helio-bench/      Vault generator, suite runner, gate. Apache-2.0.
+  helio-core/       Rust core: scan, parse, index, search, watcher. Apache-2.0.
+  helio-bench/      Note-folder generator, suite runner, gate. Apache-2.0.
 apps/
   desktop/          Tauri 2 shell: TypeScript UI, CodeMirror 6. FSL-1.1-ALv2.
     src/            Frontend (Vite, no framework).
@@ -92,9 +92,15 @@ npm install
 npm run tauri dev
 ```
 
-First launch offers two ways in: **Create a sample vault** (writes a linked set
-of notes to `~/Documents/Helio`) or **Choose a vault**, which accepts any folder
-of Markdown — including an Obsidian vault. The last vault reopens on launch.
+First launch offers two ways in: **Create a sample compendium** (writes a linked
+set of notes to `~/Documents/Helio`) or **Choose a compendium**, which accepts
+any folder of Markdown — including an Obsidian vault. The last compendium
+reopens on launch.
+
+**Terminology:** Helio calls a folder of notes a **compendium**. Obsidian calls
+the same thing a vault; the benchmark fixtures still use "vault" as a neutral
+word for a directory of notes. Internally the core type is still `Vault` — that
+rename is a separate, mechanical pass.
 
 ```sh
 # Core on its own
@@ -113,7 +119,7 @@ written for the SwiftUI prototype. The locked decision is one Tauri app with a
 TypeScript UI on all three desktops, so the editor is CodeMirror 6 everywhere.
 The document model stays in the core; only the text widget is a web component.
 
-`inspect` builds `.helio/index.sqlite` for any vault and prints what it found.
+`inspect` builds `.helio/index.sqlite` for any compendium and prints what it found.
 Pass a query as a second argument to search:
 
 ```sh

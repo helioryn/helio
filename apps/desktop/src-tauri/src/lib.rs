@@ -110,6 +110,17 @@ fn to_meta(row: &NoteRow) -> NoteMeta {
     }
 }
 
+/// Index size including the WAL. Small compendia keep their pages in the WAL
+/// until a checkpoint, so counting only the main file reads as "0.0 MB".
+fn index_size_mb(index: &Index) -> f64 {
+    let db = index.vault().db_path();
+    let mut bytes = std::fs::metadata(&db).map(|m| m.len()).unwrap_or(0);
+    bytes += std::fs::metadata(db.with_extension("sqlite-wal"))
+        .map(|m| m.len())
+        .unwrap_or(0);
+    bytes as f64 / (1024.0 * 1024.0)
+}
+
 fn stage_name(stage: Stage) -> &'static str {
     match stage {
         Stage::Discover => "discover",
@@ -134,18 +145,24 @@ fn config_file(app: &AppHandle) -> Result<PathBuf, String> {
         .app_config_dir()
         .map_err(|e| format!("no config dir: {e}"))?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    Ok(dir.join("last-vault.txt"))
+    Ok(dir.join("last-compendium.txt"))
 }
 
-fn save_last_vault(app: &AppHandle, root: &Path) {
+fn save_last_compendium(app: &AppHandle, root: &Path) {
     if let Ok(path) = config_file(app) {
-        let _ = std::fs::write(path, root.display().to_string());
+        if std::fs::write(&path, root.display().to_string()).is_ok() {
+            // One-time cleanup of the pre-rename config file.
+            let _ = std::fs::remove_file(path.with_file_name("last-vault.txt"));
+        }
     }
 }
 
-fn load_last_vault(app: &AppHandle) -> Option<String> {
+fn load_last_compendium(app: &AppHandle) -> Option<String> {
     let path = config_file(app).ok()?;
-    let text = std::fs::read_to_string(path).ok()?;
+    let text = std::fs::read_to_string(&path)
+        // Read the old name once so an existing compendium still auto-opens.
+        .or_else(|_| std::fs::read_to_string(path.with_file_name("last-vault.txt")))
+        .ok()?;
     let text = text.trim().to_string();
     if text.is_empty() {
         None
@@ -185,9 +202,7 @@ async fn open_vault(
             })
             .map_err(|e| e.to_string())?;
         let notes = index.note_list().map_err(|e| e.to_string())?;
-        let db_mb = std::fs::metadata(index.vault().db_path())
-            .map(|m| m.len() as f64 / (1024.0 * 1024.0))
-            .unwrap_or(0.0);
+        let db_mb = index_size_mb(&index);
         let info = VaultInfo {
             root: index_root.display().to_string(),
             name: index_root
@@ -224,7 +239,10 @@ async fn open_vault(
     .map_err(|e| e.to_string())?;
 
     {
-        let mut session = state.session.lock().map_err(|_| "vault lock poisoned")?;
+        let mut session = state
+            .session
+            .lock()
+            .map_err(|_| "compendium lock poisoned")?;
         *session = Some(Session { vault, index });
     }
     // Dropping the previous watcher outside the lock; it joins its thread.
@@ -235,7 +253,7 @@ async fn open_vault(
         .replace(watcher);
     drop(previous);
 
-    save_last_vault(&app, &root);
+    save_last_compendium(&app, &root);
     Ok(info)
 }
 
@@ -244,7 +262,7 @@ async fn restore_vault(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<Option<VaultInfo>, String> {
-    let Some(path) = load_last_vault(&app) else {
+    let Some(path) = load_last_compendium(&app) else {
         return Ok(None);
     };
     if !Path::new(&path).is_dir() {
@@ -285,8 +303,8 @@ async fn create_sample_vault(
 async fn list_notes(state: State<'_, AppState>) -> Result<Vec<NoteMeta>, String> {
     let session = state.session.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let guard = session.lock().map_err(|_| "vault lock poisoned")?;
-        let s = guard.as_ref().ok_or("no vault is open")?;
+        let guard = session.lock().map_err(|_| "compendium lock poisoned")?;
+        let s = guard.as_ref().ok_or("no compendium is open")?;
         let notes = s.index.note_list().map_err(|e| e.to_string())?;
         Ok::<_, String>(notes.iter().map(to_meta).collect())
     })
@@ -298,8 +316,8 @@ async fn list_notes(state: State<'_, AppState>) -> Result<Vec<NoteMeta>, String>
 async fn read_note(path: String, state: State<'_, AppState>) -> Result<NoteContent, String> {
     let session = state.session.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let guard = session.lock().map_err(|_| "vault lock poisoned")?;
-        let s = guard.as_ref().ok_or("no vault is open")?;
+        let guard = session.lock().map_err(|_| "compendium lock poisoned")?;
+        let s = guard.as_ref().ok_or("no compendium is open")?;
         let row = s
             .index
             .note_by_path(&path)
@@ -326,8 +344,8 @@ async fn save_note(
 ) -> Result<SaveResult, String> {
     let session = state.session.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let mut guard = session.lock().map_err(|_| "vault lock poisoned")?;
-        let s = guard.as_mut().ok_or("no vault is open")?;
+        let mut guard = session.lock().map_err(|_| "compendium lock poisoned")?;
+        let s = guard.as_mut().ok_or("no compendium is open")?;
         let stats = s
             .index
             .save_note(&path, &contents)
@@ -355,8 +373,8 @@ async fn save_note(
 async fn create_note(title: String, state: State<'_, AppState>) -> Result<NoteContent, String> {
     let session = state.session.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let mut guard = session.lock().map_err(|_| "vault lock poisoned")?;
-        let s = guard.as_mut().ok_or("no vault is open")?;
+        let mut guard = session.lock().map_err(|_| "compendium lock poisoned")?;
+        let s = guard.as_mut().ok_or("no compendium is open")?;
 
         let title = title
             .trim()
@@ -393,8 +411,8 @@ async fn create_note(title: String, state: State<'_, AppState>) -> Result<NoteCo
 async fn create_note_at(target: String, state: State<'_, AppState>) -> Result<NoteContent, String> {
     let session = state.session.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let mut guard = session.lock().map_err(|_| "vault lock poisoned")?;
-        let s = guard.as_mut().ok_or("no vault is open")?;
+        let mut guard = session.lock().map_err(|_| "compendium lock poisoned")?;
+        let s = guard.as_mut().ok_or("no compendium is open")?;
 
         let target = target.trim().trim_matches('/');
         let target = target.strip_suffix(".md").unwrap_or(target);
@@ -441,8 +459,8 @@ async fn search(
 ) -> Result<Vec<SearchHitDto>, String> {
     let session = state.session.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let guard = session.lock().map_err(|_| "vault lock poisoned")?;
-        let s = guard.as_ref().ok_or("no vault is open")?;
+        let guard = session.lock().map_err(|_| "compendium lock poisoned")?;
+        let s = guard.as_ref().ok_or("no compendium is open")?;
         let hits = s
             .index
             .search(&SearchQuery {
@@ -470,8 +488,8 @@ async fn search(
 async fn backlinks(path: String, state: State<'_, AppState>) -> Result<Vec<NoteMeta>, String> {
     let session = state.session.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let guard = session.lock().map_err(|_| "vault lock poisoned")?;
-        let s = guard.as_ref().ok_or("no vault is open")?;
+        let guard = session.lock().map_err(|_| "compendium lock poisoned")?;
+        let s = guard.as_ref().ok_or("no compendium is open")?;
         let rows = s.index.backlinks(&path).map_err(|e| e.to_string())?;
         Ok::<_, String>(rows.iter().map(to_meta).collect())
     })
@@ -483,8 +501,8 @@ async fn backlinks(path: String, state: State<'_, AppState>) -> Result<Vec<NoteM
 async fn outgoing(path: String, state: State<'_, AppState>) -> Result<Vec<LinkDto>, String> {
     let session = state.session.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let guard = session.lock().map_err(|_| "vault lock poisoned")?;
-        let s = guard.as_ref().ok_or("no vault is open")?;
+        let guard = session.lock().map_err(|_| "compendium lock poisoned")?;
+        let s = guard.as_ref().ok_or("no compendium is open")?;
         let links = s.index.outgoing_links(&path).map_err(|e| e.to_string())?;
         Ok::<_, String>(
             links
@@ -520,8 +538,8 @@ async fn sync_external(
 ) -> Result<SyncOutcome, String> {
     let session = state.session.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let mut guard = session.lock().map_err(|_| "vault lock poisoned")?;
-        let s = guard.as_mut().ok_or("no vault is open")?;
+        let mut guard = session.lock().map_err(|_| "compendium lock poisoned")?;
+        let s = guard.as_mut().ok_or("no compendium is open")?;
         let stats = s.index.sync_paths(&paths).map_err(|e| e.to_string())?;
         let mut updates = Vec::new();
         let mut removed = Vec::new();
@@ -546,8 +564,8 @@ async fn sync_external(
 async fn vault_stats(state: State<'_, AppState>) -> Result<StatsDto, String> {
     let session = state.session.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let guard = session.lock().map_err(|_| "vault lock poisoned")?;
-        let s = guard.as_ref().ok_or("no vault is open")?;
+        let guard = session.lock().map_err(|_| "compendium lock poisoned")?;
+        let s = guard.as_ref().ok_or("no compendium is open")?;
         let counts = s.index.stats().map_err(|e| e.to_string())?;
         Ok::<_, String>(StatsDto {
             notes: counts.notes,
@@ -555,7 +573,7 @@ async fn vault_stats(state: State<'_, AppState>) -> Result<StatsDto, String> {
             unresolved: counts.unresolved_links,
             tags: counts.tags,
             blocks: counts.blocks,
-            db_mb: counts.db_bytes as f64 / (1024.0 * 1024.0),
+            db_mb: counts.db_bytes_with_wal as f64 / (1024.0 * 1024.0),
         })
     })
     .await
@@ -593,7 +611,7 @@ const SAMPLE_NOTES: &[(&str, &str)] = &[
 Helio is a local-first notebook: your notes are plain Markdown files in a folder you own.
 
 - Press **⌘K** to jump between notes.
-- Press **⌘⇧F** to search every word in the vault.
+- Press **⌘⇧F** to search every word in your compendium.
 - Press **⌘N** for a new note, **⌘S** to save immediately.
 - Write links like [[Projects/Helio]] and [[Areas/Writing]]; missing ones show up as ghost links.
 - Everything is indexed locally. Nothing leaves this machine.

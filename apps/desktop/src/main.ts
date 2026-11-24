@@ -149,7 +149,7 @@ async function boot(): Promise<void> {
 
   bindGlobalKeys();
 
-  showSplash("Opening your vault…");
+  showSplash("Opening your compendium…");
   try {
     const existing = await api.restoreVault();
     if (existing) {
@@ -195,8 +195,8 @@ function renderWelcome(error?: string): void {
         <h1>Helio</h1>
         <p class="tagline">Your notes. Your files. No trust required.</p>
         <div class="welcome-actions">
-          <button class="btn primary" data-welcome="pick">Choose a vault</button>
-          <button class="btn" data-welcome="sample">Create a sample vault</button>
+          <button class="btn primary" data-welcome="pick">Choose a compendium</button>
+          <button class="btn" data-welcome="sample">Create a sample compendium</button>
         </div>
         <p class="hint" data-welcome="hint"></p>
       </div>
@@ -221,7 +221,7 @@ async function pickVault(): Promise<void> {
     const picked = await openDialog({
       directory: true,
       multiple: false,
-      title: "Choose a vault folder",
+      title: "Choose a compendium folder",
     });
     if (typeof picked === "string" && picked.length > 0) {
       await startOpen(picked, false);
@@ -232,7 +232,7 @@ async function pickVault(): Promise<void> {
 }
 
 async function startOpen(path: string | null, sample: boolean): Promise<void> {
-  showSplash(sample ? "Creating your sample vault…" : "Opening vault…");
+  showSplash(sample ? "Creating your sample compendium…" : "Opening compendium…");
   try {
     const next = sample ? await api.createSampleVault() : await api.openVault(path!);
     await enterVault(next);
@@ -338,17 +338,17 @@ function shellTemplate(): string {
         <div class="rail-list" data-ref="outgoing"></div>
       </section>
       <section>
-        <h3>Vault</h3>
+        <h3>Compendium</h3>
         <div class="stats" data-ref="stats"></div>
       </section>
     </aside>
-  </div>
 
-  <div class="palette" data-ref="palette" hidden>
-    <div class="palette-box">
-      <input data-ref="paletteInput" class="palette-input" type="text" spellcheck="false" autocomplete="off" />
-      <div class="palette-list" data-ref="paletteList"></div>
-      <div class="palette-foot"><kbd>↑</kbd><kbd>↓</kbd> move <kbd>↵</kbd> open <kbd>esc</kbd> close</div>
+    <div class="palette" data-ref="palette" hidden>
+      <div class="palette-box">
+        <input data-ref="paletteInput" class="palette-input" type="text" spellcheck="false" autocomplete="off" />
+        <div class="palette-list" data-ref="paletteList"></div>
+        <div class="palette-foot"><kbd>↑</kbd><kbd>↓</kbd> move <kbd>↵</kbd> open <kbd>esc</kbd> close</div>
+      </div>
     </div>
   </div>`;
 }
@@ -509,7 +509,7 @@ async function openNote(path: string, opts: { focus?: boolean } = {}): Promise<v
     // A slower read must not overwrite a note the user has already moved past.
     if (sequence !== openSequence) return;
     current = content;
-    // Keep CRLF vaults as CRLF. CodeMirror works in LF internally.
+    // Keep CRLF compendia as CRLF. CodeMirror works in LF internally.
     lineEnding = content.contents.includes("\r\n") ? "\r\n" : "\n";
 
     // The strategy's ceiling is a 20 MB note rendered from blocks. Until that
@@ -723,7 +723,12 @@ function renderStats(
   row("unresolved", partial ? unknown : formatNumber(stats.unresolved));
   row("tags", partial ? unknown : formatNumber(stats.tags));
   row("blocks", partial ? unknown : formatNumber(stats.blocks));
-  row("index", `${stats.db_mb.toFixed(1)} MB`);
+  row(
+    "index",
+    stats.db_mb < 1
+      ? `${Math.max(1, Math.round(stats.db_mb * 1024))} KB`
+      : `${stats.db_mb.toFixed(1)} MB`,
+  );
   if (openMs !== undefined) {
     row("opened in", `${openMs.toFixed(0)} ms`);
   }

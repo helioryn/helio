@@ -380,6 +380,10 @@ kbd {
   color: var(--accent);
 }
 
+.progress[hidden] {
+  display: none;
+}
+
 .progress {
   display: flex;
   align-items: center;
@@ -408,6 +412,10 @@ kbd {
   flex: 1;
   min-height: 0;
   overflow: hidden;
+}
+
+.empty-state[hidden] {
+  display: none;
 }
 
 .empty-state {
