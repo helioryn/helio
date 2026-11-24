@@ -1,0 +1,857 @@
+{
+  "vault": "bench/vaults/50k",
+  "machine": "macos aarch64 · 10 cores",
+  "multiplier": 1.0,
+  "notes": 50000,
+  "manifest_bytes": 116647760,
+  "open_ms_median": 111.150167,
+  "open_ms_max": 120.853625,
+  "search_p95_ms": 16.772,
+  "search_p95_max_ms": 17.341416,
+  "rss_mb": 60.296875,
+  "index_ms": 9077.194917,
+  "db_mb": 257.578125,
+  "links": 303187,
+  "blocks": 1074600,
+  "pass": true,
+  "checks": [
+    {
+      "name": "open, 50000 notes, warm",
+      "value": 111.150167,
+      "limit": 800.0,
+      "unit": "ms",
+      "pass": true
+    },
+    {
+      "name": "search p95",
+      "value": 16.772,
+      "limit": 50.0,
+      "unit": "ms",
+      "pass": true
+    },
+    {
+      "name": "peak RSS, warm open",
+      "value": 60.296875,
+      "limit": 150.0,
+      "unit": "MB",
+      "pass": true
+    }
+  ],
+  "open": [
+    {
+      "repeat": 5,
+      "open_ms_median": 111.150167,
+      "open_ms_min": 109.100041,
+      "open_ms_max": 114.362041,
+      "runs": [
+        {
+          "open_ms": 111.150167,
+          "note_list_ms": 26.493,
+          "notes": 50009,
+          "notes_parsed": 0,
+          "notes_unchanged": 50009,
+          "notes_renamed": 0,
+          "notes_deleted": 0,
+          "bytes_read": 0,
+          "errors": 0,
+          "timings": {
+            "discover_ms": 83.25937499999999,
+            "parse_ms": 0.0,
+            "write_ms": 0.0,
+            "resolve_ms": 0.0
+          },
+          "rss_peak_mb": 47.4375,
+          "machine": "macos aarch64 · 10 cores",
+          "vault": "bench/vaults/50k"
+        },
+        {
+          "open_ms": 114.362041,
+          "note_list_ms": 29.268334,
+          "notes": 50009,
+          "notes_parsed": 0,
+          "notes_unchanged": 50009,
+          "notes_renamed": 0,
+          "notes_deleted": 0,
+          "bytes_read": 0,
+          "errors": 0,
+          "timings": {
+            "discover_ms": 83.596042,
+            "parse_ms": 0.0,
+            "write_ms": 0.0,
+            "resolve_ms": 0.0
+          },
+          "rss_peak_mb": 47.8125,
+          "machine": "macos aarch64 · 10 cores",
+          "vault": "bench/vaults/50k"
+        },
+        {
+          "open_ms": 109.946416,
+          "note_list_ms": 25.419541,
+          "notes": 50009,
+          "notes_parsed": 0,
+          "notes_unchanged": 50009,
+          "notes_renamed": 0,
+          "notes_deleted": 0,
+          "bytes_read": 0,
+          "errors": 0,
+          "timings": {
+            "discover_ms": 83.024,
+            "parse_ms": 0.0,
+            "write_ms": 0.0,
+            "resolve_ms": 0.0
+          },
+          "rss_peak_mb": 48.171875,
+          "machine": "macos aarch64 · 10 cores",
+          "vault": "bench/vaults/50k"
+        },
+        {
+          "open_ms": 112.755458,
+          "note_list_ms": 25.126042,
+          "notes": 50009,
+          "notes_parsed": 0,
+          "notes_unchanged": 50009,
+          "notes_renamed": 0,
+          "notes_deleted": 0,
+          "bytes_read": 0,
+          "errors": 0,
+          "timings": {
+            "discover_ms": 86.24116699999999,
+            "parse_ms": 0.0,
+            "write_ms": 0.0,
+            "resolve_ms": 0.0
+          },
+          "rss_peak_mb": 48.28125,
+          "machine": "macos aarch64 · 10 cores",
+          "vault": "bench/vaults/50k"
+        },
+        {
+          "open_ms": 109.100041,
+          "note_list_ms": 24.668625,
+          "notes": 50009,
+          "notes_parsed": 0,
+          "notes_unchanged": 50009,
+          "notes_renamed": 0,
+          "notes_deleted": 0,
+          "bytes_read": 0,
+          "errors": 0,
+          "timings": {
+            "discover_ms": 83.06770800000001,
+            "parse_ms": 0.0,
+            "write_ms": 0.0,
+            "resolve_ms": 0.0
+          },
+          "rss_peak_mb": 48.53125,
+          "machine": "macos aarch64 · 10 cores",
+          "vault": "bench/vaults/50k"
+        }
+      ],
+      "rss_peak_mb": 48.53125
+    },
+    {
+      "repeat": 5,
+      "open_ms_median": 110.350417,
+      "open_ms_min": 109.81775,
+      "open_ms_max": 119.453333,
+      "runs": [
+        {
+          "open_ms": 115.659917,
+          "note_list_ms": 24.773709,
+          "notes": 50009,
+          "notes_parsed": 0,
+          "notes_unchanged": 50009,
+          "notes_renamed": 0,
+          "notes_deleted": 0,
+          "bytes_read": 0,
+          "errors": 0,
+          "timings": {
+            "discover_ms": 89.55429099999999,
+            "parse_ms": 0.0,
+            "write_ms": 0.0,
+            "resolve_ms": 0.0
+          },
+          "rss_peak_mb": 47.234375,
+          "machine": "macos aarch64 · 10 cores",
+          "vault": "bench/vaults/50k"
+        },
+        {
+          "open_ms": 110.350417,
+          "note_list_ms": 25.392209,
+          "notes": 50009,
+          "notes_parsed": 0,
+          "notes_unchanged": 50009,
+          "notes_renamed": 0,
+          "notes_deleted": 0,
+          "bytes_read": 0,
+          "errors": 0,
+          "timings": {
+            "discover_ms": 83.616,
+            "parse_ms": 0.0,
+            "write_ms": 0.0,
+            "resolve_ms": 0.0
+          },
+          "rss_peak_mb": 47.921875,
+          "machine": "macos aarch64 · 10 cores",
+          "vault": "bench/vaults/50k"
+        },
+        {
+          "open_ms": 109.81775,
+          "note_list_ms": 25.365875,
+          "notes": 50009,
+          "notes_parsed": 0,
+          "notes_unchanged": 50009,
+          "notes_renamed": 0,
+          "notes_deleted": 0,
+          "bytes_read": 0,
+          "errors": 0,
+          "timings": {
+            "discover_ms": 83.0395,
+            "parse_ms": 0.0,
+            "write_ms": 0.0,
+            "resolve_ms": 0.0
+          },
+          "rss_peak_mb": 48.109375,
+          "machine": "macos aarch64 · 10 cores",
+          "vault": "bench/vaults/50k"
+        },
+        {
+          "open_ms": 110.24075,
+          "note_list_ms": 25.491625,
+          "notes": 50009,
+          "notes_parsed": 0,
+          "notes_unchanged": 50009,
+          "notes_renamed": 0,
+          "notes_deleted": 0,
+          "bytes_read": 0,
+          "errors": 0,
+          "timings": {
+            "discover_ms": 83.345084,
+            "parse_ms": 0.0,
+            "write_ms": 0.0,
+            "resolve_ms": 0.0
+          },
+          "rss_peak_mb": 48.4375,
+          "machine": "macos aarch64 · 10 cores",
+          "vault": "bench/vaults/50k"
+        },
+        {
+          "open_ms": 119.453333,
+          "note_list_ms": 25.298958,
+          "notes": 50009,
+          "notes_parsed": 0,
+          "notes_unchanged": 50009,
+          "notes_renamed": 0,
+          "notes_deleted": 0,
+          "bytes_read": 0,
+          "errors": 0,
+          "timings": {
+            "discover_ms": 92.752958,
+            "parse_ms": 0.0,
+            "write_ms": 0.0,
+            "resolve_ms": 0.0
+          },
+          "rss_peak_mb": 48.71875,
+          "machine": "macos aarch64 · 10 cores",
+          "vault": "bench/vaults/50k"
+        }
+      ],
+      "rss_peak_mb": 48.71875
+    },
+    {
+      "repeat": 5,
+      "open_ms_median": 114.61975,
+      "open_ms_min": 110.452875,
+      "open_ms_max": 120.853625,
+      "runs": [
+        {
+          "open_ms": 114.771291,
+          "note_list_ms": 25.194708,
+          "notes": 50009,
+          "notes_parsed": 0,
+          "notes_unchanged": 50009,
+          "notes_renamed": 0,
+          "notes_deleted": 0,
+          "bytes_read": 0,
+          "errors": 0,
+          "timings": {
+            "discover_ms": 87.90008300000001,
+            "parse_ms": 0.0,
+            "write_ms": 0.0,
+            "resolve_ms": 0.0
+          },
+          "rss_peak_mb": 47.203125,
+          "machine": "macos aarch64 · 10 cores",
+          "vault": "bench/vaults/50k"
+        },
+        {
+          "open_ms": 110.452875,
+          "note_list_ms": 25.074833,
+          "notes": 50009,
+          "notes_parsed": 0,
+          "notes_unchanged": 50009,
+          "notes_renamed": 0,
+          "notes_deleted": 0,
+          "bytes_read": 0,
+          "errors": 0,
+          "timings": {
+            "discover_ms": 84.023167,
+            "parse_ms": 0.0,
+            "write_ms": 0.0,
+            "resolve_ms": 0.0
+          },
+          "rss_peak_mb": 47.71875,
+          "machine": "macos aarch64 · 10 cores",
+          "vault": "bench/vaults/50k"
+        },
+        {
+          "open_ms": 120.853625,
+          "note_list_ms": 35.397333,
+          "notes": 50009,
+          "notes_parsed": 0,
+          "notes_unchanged": 50009,
+          "notes_renamed": 0,
+          "notes_deleted": 0,
+          "bytes_read": 0,
+          "errors": 0,
+          "timings": {
+            "discover_ms": 84.053791,
+            "parse_ms": 0.0,
+            "write_ms": 0.0,
+            "resolve_ms": 0.0
+          },
+          "rss_peak_mb": 47.953125,
+          "machine": "macos aarch64 · 10 cores",
+          "vault": "bench/vaults/50k"
+        },
+        {
+          "open_ms": 114.61975,
+          "note_list_ms": 25.322417,
+          "notes": 50009,
+          "notes_parsed": 0,
+          "notes_unchanged": 50009,
+          "notes_renamed": 0,
+          "notes_deleted": 0,
+          "bytes_read": 0,
+          "errors": 0,
+          "timings": {
+            "discover_ms": 87.77958299999999,
+            "parse_ms": 0.0,
+            "write_ms": 0.0,
+            "resolve_ms": 0.0
+          },
+          "rss_peak_mb": 48.171875,
+          "machine": "macos aarch64 · 10 cores",
+          "vault": "bench/vaults/50k"
+        },
+        {
+          "open_ms": 111.998625,
+          "note_list_ms": 25.077833,
+          "notes": 50009,
+          "notes_parsed": 0,
+          "notes_unchanged": 50009,
+          "notes_renamed": 0,
+          "notes_deleted": 0,
+          "bytes_read": 0,
+          "errors": 0,
+          "timings": {
+            "discover_ms": 85.578792,
+            "parse_ms": 0.0,
+            "write_ms": 0.0,
+            "resolve_ms": 0.0
+          },
+          "rss_peak_mb": 48.59375,
+          "machine": "macos aarch64 · 10 cores",
+          "vault": "bench/vaults/50k"
+        }
+      ],
+      "rss_peak_mb": 48.59375
+    }
+  ],
+  "search": [
+    {
+      "queries": [
+        {
+          "q": "note",
+          "kind": "common",
+          "hits": 50,
+          "first_ms": 12.066166,
+          "p50_ms": 10.701291,
+          "p95_ms": 10.963792,
+          "max_ms": 10.963792
+        },
+        {
+          "q": "project",
+          "kind": "common",
+          "hits": 50,
+          "first_ms": 11.362834,
+          "p50_ms": 10.809459,
+          "p95_ms": 11.005,
+          "max_ms": 11.005
+        },
+        {
+          "q": "journal",
+          "kind": "common",
+          "hits": 50,
+          "first_ms": 14.934667,
+          "p50_ms": 10.580375,
+          "p95_ms": 17.341416,
+          "max_ms": 17.341416
+        },
+        {
+          "q": "archive",
+          "kind": "common",
+          "hits": 50,
+          "first_ms": 14.024791,
+          "p50_ms": 12.939417,
+          "p95_ms": 13.226125,
+          "max_ms": 13.226125
+        },
+        {
+          "q": "quartzite",
+          "kind": "rare",
+          "hits": 22,
+          "first_ms": 0.334083,
+          "p50_ms": 0.244917,
+          "p95_ms": 0.26929200000000003,
+          "max_ms": 0.26929200000000003
+        },
+        {
+          "q": "marmot",
+          "kind": "rare",
+          "hits": 22,
+          "first_ms": 0.271791,
+          "p50_ms": 0.202625,
+          "p95_ms": 0.25616700000000003,
+          "max_ms": 0.25616700000000003
+        },
+        {
+          "q": "seltzer",
+          "kind": "rare",
+          "hits": 21,
+          "first_ms": 0.299958,
+          "p50_ms": 0.173583,
+          "p95_ms": 0.191208,
+          "max_ms": 0.191208
+        },
+        {
+          "q": "hibiscus",
+          "kind": "rare",
+          "hits": 21,
+          "first_ms": 0.218333,
+          "p50_ms": 0.158542,
+          "p95_ms": 0.176042,
+          "max_ms": 0.176042
+        },
+        {
+          "q": "\"The quartzite\"",
+          "kind": "phrase",
+          "hits": 22,
+          "first_ms": 0.3975,
+          "p50_ms": 0.317,
+          "p95_ms": 0.332333,
+          "max_ms": 0.332333
+        },
+        {
+          "q": "\"A harbor\"",
+          "kind": "phrase",
+          "hits": 50,
+          "first_ms": 6.978958,
+          "p50_ms": 6.230416,
+          "p95_ms": 6.390041,
+          "max_ms": 6.390041
+        },
+        {
+          "q": "\"The tidal\"",
+          "kind": "phrase",
+          "hits": 50,
+          "first_ms": 6.195417,
+          "p50_ms": 5.426625,
+          "p95_ms": 5.536250000000001,
+          "max_ms": 5.536250000000001
+        },
+        {
+          "q": "\"Our pergola\"",
+          "kind": "phrase",
+          "hits": 6,
+          "first_ms": 0.116375,
+          "p50_ms": 0.076167,
+          "p95_ms": 0.081375,
+          "max_ms": 0.081375
+        },
+        {
+          "q": "arch*",
+          "kind": "prefix",
+          "hits": 50,
+          "first_ms": 16.811584,
+          "p50_ms": 16.345875,
+          "p95_ms": 16.544584,
+          "max_ms": 16.544584
+        },
+        {
+          "q": "quar*",
+          "kind": "prefix",
+          "hits": 50,
+          "first_ms": 12.879,
+          "p50_ms": 12.289417,
+          "p95_ms": 12.494666,
+          "max_ms": 12.494666
+        },
+        {
+          "q": "harb*",
+          "kind": "prefix",
+          "hits": 50,
+          "first_ms": 12.497333,
+          "p50_ms": 12.143541,
+          "p95_ms": 12.418,
+          "max_ms": 12.418
+        },
+        {
+          "q": "tida*",
+          "kind": "prefix",
+          "hits": 50,
+          "first_ms": 10.826959,
+          "p50_ms": 10.654292,
+          "p95_ms": 15.331833,
+          "max_ms": 15.331833
+        },
+        {
+          "q": "amber field",
+          "kind": "title",
+          "hits": 50,
+          "first_ms": 10.723375,
+          "p50_ms": 9.565125,
+          "p95_ms": 10.353917,
+          "max_ms": 10.353917
+        }
+      ],
+      "p50_ms": 9.565125,
+      "p95_ms": 17.341416,
+      "max_ms": 17.341416,
+      "rss_peak_mb": 59.921875,
+      "vault": "/Users/btaylor/Projects/1-Helio/bench/vaults/50k"
+    },
+    {
+      "queries": [
+        {
+          "q": "note",
+          "kind": "common",
+          "hits": 50,
+          "first_ms": 11.992125,
+          "p50_ms": 10.847416,
+          "p95_ms": 11.207,
+          "max_ms": 11.207
+        },
+        {
+          "q": "project",
+          "kind": "common",
+          "hits": 50,
+          "first_ms": 11.452167,
+          "p50_ms": 10.832583,
+          "p95_ms": 10.990958,
+          "max_ms": 10.990958
+        },
+        {
+          "q": "journal",
+          "kind": "common",
+          "hits": 50,
+          "first_ms": 11.485542,
+          "p50_ms": 10.639,
+          "p95_ms": 10.966209,
+          "max_ms": 10.966209
+        },
+        {
+          "q": "archive",
+          "kind": "common",
+          "hits": 50,
+          "first_ms": 13.764167,
+          "p50_ms": 13.362042,
+          "p95_ms": 13.629625,
+          "max_ms": 13.629625
+        },
+        {
+          "q": "quartzite",
+          "kind": "rare",
+          "hits": 22,
+          "first_ms": 0.35750000000000004,
+          "p50_ms": 0.242167,
+          "p95_ms": 0.272667,
+          "max_ms": 0.272667
+        },
+        {
+          "q": "marmot",
+          "kind": "rare",
+          "hits": 22,
+          "first_ms": 0.284375,
+          "p50_ms": 0.203208,
+          "p95_ms": 0.223125,
+          "max_ms": 0.223125
+        },
+        {
+          "q": "seltzer",
+          "kind": "rare",
+          "hits": 21,
+          "first_ms": 0.24866599999999997,
+          "p50_ms": 0.173666,
+          "p95_ms": 0.191916,
+          "max_ms": 0.191916
+        },
+        {
+          "q": "hibiscus",
+          "kind": "rare",
+          "hits": 21,
+          "first_ms": 0.2215,
+          "p50_ms": 0.16162500000000002,
+          "p95_ms": 0.175875,
+          "max_ms": 0.175875
+        },
+        {
+          "q": "\"The quartzite\"",
+          "kind": "phrase",
+          "hits": 22,
+          "first_ms": 0.389792,
+          "p50_ms": 0.307667,
+          "p95_ms": 0.33762499999999995,
+          "max_ms": 0.33762499999999995
+        },
+        {
+          "q": "\"A harbor\"",
+          "kind": "phrase",
+          "hits": 50,
+          "first_ms": 6.960125000000001,
+          "p50_ms": 6.663625000000001,
+          "p95_ms": 6.70975,
+          "max_ms": 6.70975
+        },
+        {
+          "q": "\"The tidal\"",
+          "kind": "phrase",
+          "hits": 50,
+          "first_ms": 9.386291,
+          "p50_ms": 5.49125,
+          "p95_ms": 5.741417,
+          "max_ms": 5.741417
+        },
+        {
+          "q": "\"Our pergola\"",
+          "kind": "phrase",
+          "hits": 6,
+          "first_ms": 0.121083,
+          "p50_ms": 0.078875,
+          "p95_ms": 0.082625,
+          "max_ms": 0.082625
+        },
+        {
+          "q": "arch*",
+          "kind": "prefix",
+          "hits": 50,
+          "first_ms": 16.8165,
+          "p50_ms": 16.367292,
+          "p95_ms": 16.772,
+          "max_ms": 16.772
+        },
+        {
+          "q": "quar*",
+          "kind": "prefix",
+          "hits": 50,
+          "first_ms": 12.848708,
+          "p50_ms": 12.341959,
+          "p95_ms": 12.526166,
+          "max_ms": 12.526166
+        },
+        {
+          "q": "harb*",
+          "kind": "prefix",
+          "hits": 50,
+          "first_ms": 12.806375,
+          "p50_ms": 12.235291,
+          "p95_ms": 12.404667,
+          "max_ms": 12.404667
+        },
+        {
+          "q": "tida*",
+          "kind": "prefix",
+          "hits": 50,
+          "first_ms": 10.616458,
+          "p50_ms": 10.117416,
+          "p95_ms": 10.159042,
+          "max_ms": 10.159042
+        },
+        {
+          "q": "amber field",
+          "kind": "title",
+          "hits": 50,
+          "first_ms": 10.171334,
+          "p50_ms": 9.646959,
+          "p95_ms": 9.853167,
+          "max_ms": 9.853167
+        }
+      ],
+      "p50_ms": 9.646959,
+      "p95_ms": 16.772,
+      "max_ms": 16.772,
+      "rss_peak_mb": 60.296875,
+      "vault": "/Users/btaylor/Projects/1-Helio/bench/vaults/50k"
+    },
+    {
+      "queries": [
+        {
+          "q": "note",
+          "kind": "common",
+          "hits": 50,
+          "first_ms": 13.594667,
+          "p50_ms": 10.889708,
+          "p95_ms": 12.988666,
+          "max_ms": 12.988666
+        },
+        {
+          "q": "project",
+          "kind": "common",
+          "hits": 50,
+          "first_ms": 11.768209,
+          "p50_ms": 10.875709,
+          "p95_ms": 11.316167,
+          "max_ms": 11.316167
+        },
+        {
+          "q": "journal",
+          "kind": "common",
+          "hits": 50,
+          "first_ms": 11.349625,
+          "p50_ms": 10.617333,
+          "p95_ms": 10.799333,
+          "max_ms": 10.799333
+        },
+        {
+          "q": "archive",
+          "kind": "common",
+          "hits": 50,
+          "first_ms": 14.481958,
+          "p50_ms": 14.397292,
+          "p95_ms": 14.564292,
+          "max_ms": 14.564292
+        },
+        {
+          "q": "quartzite",
+          "kind": "rare",
+          "hits": 22,
+          "first_ms": 0.366083,
+          "p50_ms": 0.25183300000000003,
+          "p95_ms": 0.275417,
+          "max_ms": 0.275417
+        },
+        {
+          "q": "marmot",
+          "kind": "rare",
+          "hits": 22,
+          "first_ms": 0.270083,
+          "p50_ms": 0.203834,
+          "p95_ms": 0.223,
+          "max_ms": 0.223
+        },
+        {
+          "q": "seltzer",
+          "kind": "rare",
+          "hits": 21,
+          "first_ms": 0.238166,
+          "p50_ms": 0.17758300000000002,
+          "p95_ms": 0.192417,
+          "max_ms": 0.192417
+        },
+        {
+          "q": "hibiscus",
+          "kind": "rare",
+          "hits": 21,
+          "first_ms": 0.2095,
+          "p50_ms": 0.157625,
+          "p95_ms": 0.173834,
+          "max_ms": 0.173834
+        },
+        {
+          "q": "\"The quartzite\"",
+          "kind": "phrase",
+          "hits": 22,
+          "first_ms": 0.420083,
+          "p50_ms": 0.34225,
+          "p95_ms": 0.360625,
+          "max_ms": 0.360625
+        },
+        {
+          "q": "\"A harbor\"",
+          "kind": "phrase",
+          "hits": 50,
+          "first_ms": 7.124334,
+          "p50_ms": 6.384291999999999,
+          "p95_ms": 6.53075,
+          "max_ms": 6.53075
+        },
+        {
+          "q": "\"The tidal\"",
+          "kind": "phrase",
+          "hits": 50,
+          "first_ms": 6.216625,
+          "p50_ms": 5.562209,
+          "p95_ms": 5.700667,
+          "max_ms": 5.700667
+        },
+        {
+          "q": "\"Our pergola\"",
+          "kind": "phrase",
+          "hits": 6,
+          "first_ms": 0.134666,
+          "p50_ms": 0.077958,
+          "p95_ms": 0.084208,
+          "max_ms": 0.084208
+        },
+        {
+          "q": "arch*",
+          "kind": "prefix",
+          "hits": 50,
+          "first_ms": 16.631291,
+          "p50_ms": 16.310084,
+          "p95_ms": 16.681042,
+          "max_ms": 16.681042
+        },
+        {
+          "q": "quar*",
+          "kind": "prefix",
+          "hits": 50,
+          "first_ms": 13.586083,
+          "p50_ms": 12.679291,
+          "p95_ms": 14.905542,
+          "max_ms": 14.905542
+        },
+        {
+          "q": "harb*",
+          "kind": "prefix",
+          "hits": 50,
+          "first_ms": 12.566333,
+          "p50_ms": 12.111292,
+          "p95_ms": 12.494333,
+          "max_ms": 12.494333
+        },
+        {
+          "q": "tida*",
+          "kind": "prefix",
+          "hits": 50,
+          "first_ms": 10.512459,
+          "p50_ms": 10.133208,
+          "p95_ms": 12.496916,
+          "max_ms": 12.496916
+        },
+        {
+          "q": "amber field",
+          "kind": "title",
+          "hits": 50,
+          "first_ms": 10.276792,
+          "p50_ms": 9.5255,
+          "p95_ms": 10.318167,
+          "max_ms": 10.318167
+        }
+      ],
+      "p50_ms": 9.5255,
+      "p95_ms": 16.681042,
+      "max_ms": 16.681042,
+      "rss_peak_mb": 60.1875,
+      "vault": "/Users/btaylor/Projects/1-Helio/bench/vaults/50k"
+    }
+  ]
+}

@@ -145,6 +145,17 @@ process peaks at ~303 MB while a warm open sits at 60 MB.
    cancellation, no query planner tuning beyond FTS5 defaults. A UI needs the
    former; none of it changes the p95 materially at these sizes.
 
+### Raw reports for this run
+
+The JSON behind the tables above is committed, so the numbers can be checked
+without regenerating 200 MB of fixtures:
+
+- `docs/reports/1k-suite.json`, `10k-suite.json`, `50k-suite.json`
+- `docs/reports/50k-gate.json`
+
+Each file includes the machine string, every per-query latency, every open run,
+and the manifest that produced it.
+
 ## Reproducing
 
 ```sh

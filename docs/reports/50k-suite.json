@@ -1,0 +1,512 @@
+{
+  "manifest": {
+    "version": 1,
+    "seed": 42,
+    "notes": 50000,
+    "files": 50210,
+    "bytes": 116647760,
+    "links": 211440,
+    "blocks": 705533,
+    "words": 22172909,
+    "adversarial": [
+      {
+        "path": "_adversarial/100k-blocks.md",
+        "bytes": 2725674,
+        "blocks": 1,
+        "shape": "100k-block list"
+      },
+      {
+        "path": "_adversarial/20mb-note.md",
+        "bytes": 20971536,
+        "blocks": 191707,
+        "shape": "20 MiB mixed"
+      },
+      {
+        "path": "_adversarial/5k-links.md",
+        "bytes": 260616,
+        "blocks": 1,
+        "shape": "5k links"
+      },
+      {
+        "path": "_adversarial/structural-50k-items.md",
+        "bytes": 2690537,
+        "blocks": 1,
+        "shape": "50k items + 5k links"
+      },
+      {
+        "path": "_adversarial/unicode.md",
+        "bytes": 113,
+        "blocks": 3,
+        "shape": "unicode"
+      },
+      {
+        "path": "_adversarial/crlf.md",
+        "bytes": 44,
+        "blocks": 1,
+        "shape": "CRLF"
+      },
+      {
+        "path": "_adversarial/empty.md",
+        "bytes": 0,
+        "blocks": 1,
+        "shape": "empty"
+      },
+      {
+        "path": "_adversarial/one-5mb-line.md",
+        "bytes": 5242880,
+        "blocks": 1,
+        "shape": "single 5 MiB line"
+      },
+      {
+        "path": "_adversarial/level0/level1/level2/level3/level4/level5/level6/level7/level8/level9/level10/level11/level12/level13/level14/level15/level16/level17/level18/level19/leaf/leaf.md",
+        "bytes": 20,
+        "blocks": 2,
+        "shape": "20-deep folders"
+      }
+    ],
+    "queries": [
+      {
+        "q": "note",
+        "kind": "common"
+      },
+      {
+        "q": "project",
+        "kind": "common"
+      },
+      {
+        "q": "journal",
+        "kind": "common"
+      },
+      {
+        "q": "archive",
+        "kind": "common"
+      },
+      {
+        "q": "quartzite",
+        "kind": "rare"
+      },
+      {
+        "q": "marmot",
+        "kind": "rare"
+      },
+      {
+        "q": "seltzer",
+        "kind": "rare"
+      },
+      {
+        "q": "hibiscus",
+        "kind": "rare"
+      },
+      {
+        "q": "The quartzite",
+        "kind": "phrase"
+      },
+      {
+        "q": "A harbor",
+        "kind": "phrase"
+      },
+      {
+        "q": "The tidal",
+        "kind": "phrase"
+      },
+      {
+        "q": "Our pergola",
+        "kind": "phrase"
+      },
+      {
+        "q": "arch*",
+        "kind": "prefix"
+      },
+      {
+        "q": "quar*",
+        "kind": "prefix"
+      },
+      {
+        "q": "harb*",
+        "kind": "prefix"
+      },
+      {
+        "q": "tida*",
+        "kind": "prefix"
+      },
+      {
+        "q": "amber field",
+        "kind": "title"
+      }
+    ],
+    "generated_ms": 1670.120958
+  },
+  "machine": "macos aarch64 · 10 cores",
+  "discover_ms": 69.495833,
+  "parse_all_ms": 1436.766625,
+  "parse_all_mb_s": 77.42661253585308,
+  "index": {
+    "index_ms": 8712.715458,
+    "notes": 50009,
+    "notes_parsed": 50009,
+    "bytes_read": 116647758,
+    "errors": 0,
+    "timings": {
+      "discover_ms": 82.485916,
+      "parse_ms": 1175.1346220000014,
+      "write_ms": 7006.385335999999,
+      "resolve_ms": 426.59129099999996
+    },
+    "links": 303187,
+    "unresolved_links": 124296,
+    "blocks": 1074600,
+    "db_mb": 257.66796875,
+    "rss_peak_mb": 382.46875,
+    "machine": "macos aarch64 · 10 cores",
+    "vault": "bench/vaults/50000"
+  },
+  "open": {
+    "repeat": 5,
+    "open_ms_median": 111.358083,
+    "open_ms_min": 109.744833,
+    "open_ms_max": 120.5555,
+    "runs": [
+      {
+        "open_ms": 115.581,
+        "note_list_ms": 26.15775,
+        "notes": 50009,
+        "notes_parsed": 0,
+        "notes_unchanged": 50009,
+        "notes_renamed": 0,
+        "notes_deleted": 0,
+        "bytes_read": 0,
+        "errors": 0,
+        "timings": {
+          "discover_ms": 88.265875,
+          "parse_ms": 0.0,
+          "write_ms": 0.0,
+          "resolve_ms": 0.0
+        },
+        "rss_peak_mb": 382.46875,
+        "machine": "macos aarch64 · 10 cores",
+        "vault": "bench/vaults/50000"
+      },
+      {
+        "open_ms": 120.5555,
+        "note_list_ms": 25.223375,
+        "notes": 50009,
+        "notes_parsed": 0,
+        "notes_unchanged": 50009,
+        "notes_renamed": 0,
+        "notes_deleted": 0,
+        "bytes_read": 0,
+        "errors": 0,
+        "timings": {
+          "discover_ms": 94.19,
+          "parse_ms": 0.0,
+          "write_ms": 0.0,
+          "resolve_ms": 0.0
+        },
+        "rss_peak_mb": 382.46875,
+        "machine": "macos aarch64 · 10 cores",
+        "vault": "bench/vaults/50000"
+      },
+      {
+        "open_ms": 111.358083,
+        "note_list_ms": 25.48725,
+        "notes": 50009,
+        "notes_parsed": 0,
+        "notes_unchanged": 50009,
+        "notes_renamed": 0,
+        "notes_deleted": 0,
+        "bytes_read": 0,
+        "errors": 0,
+        "timings": {
+          "discover_ms": 84.738416,
+          "parse_ms": 0.0,
+          "write_ms": 0.0,
+          "resolve_ms": 0.0
+        },
+        "rss_peak_mb": 382.46875,
+        "machine": "macos aarch64 · 10 cores",
+        "vault": "bench/vaults/50000"
+      },
+      {
+        "open_ms": 111.20416599999999,
+        "note_list_ms": 24.749125,
+        "notes": 50009,
+        "notes_parsed": 0,
+        "notes_unchanged": 50009,
+        "notes_renamed": 0,
+        "notes_deleted": 0,
+        "bytes_read": 0,
+        "errors": 0,
+        "timings": {
+          "discover_ms": 85.352666,
+          "parse_ms": 0.0,
+          "write_ms": 0.0,
+          "resolve_ms": 0.0
+        },
+        "rss_peak_mb": 382.46875,
+        "machine": "macos aarch64 · 10 cores",
+        "vault": "bench/vaults/50000"
+      },
+      {
+        "open_ms": 109.744833,
+        "note_list_ms": 24.829291,
+        "notes": 50009,
+        "notes_parsed": 0,
+        "notes_unchanged": 50009,
+        "notes_renamed": 0,
+        "notes_deleted": 0,
+        "bytes_read": 0,
+        "errors": 0,
+        "timings": {
+          "discover_ms": 83.598583,
+          "parse_ms": 0.0,
+          "write_ms": 0.0,
+          "resolve_ms": 0.0
+        },
+        "rss_peak_mb": 382.46875,
+        "machine": "macos aarch64 · 10 cores",
+        "vault": "bench/vaults/50000"
+      }
+    ],
+    "rss_peak_mb": 382.46875
+  },
+  "search": {
+    "queries": [
+      {
+        "q": "note",
+        "kind": "common",
+        "hits": 50,
+        "first_ms": 13.206584000000001,
+        "p50_ms": 10.804958,
+        "p95_ms": 11.191125,
+        "max_ms": 11.191125
+      },
+      {
+        "q": "project",
+        "kind": "common",
+        "hits": 50,
+        "first_ms": 12.009792000000001,
+        "p50_ms": 11.19875,
+        "p95_ms": 13.818917,
+        "max_ms": 13.818917
+      },
+      {
+        "q": "journal",
+        "kind": "common",
+        "hits": 50,
+        "first_ms": 11.741083,
+        "p50_ms": 10.591334000000002,
+        "p95_ms": 10.8735,
+        "max_ms": 10.8735
+      },
+      {
+        "q": "archive",
+        "kind": "common",
+        "hits": 50,
+        "first_ms": 14.149708,
+        "p50_ms": 13.565125,
+        "p95_ms": 13.95975,
+        "max_ms": 13.95975
+      },
+      {
+        "q": "quartzite",
+        "kind": "rare",
+        "hits": 22,
+        "first_ms": 0.34662499999999996,
+        "p50_ms": 0.23916700000000002,
+        "p95_ms": 0.2655,
+        "max_ms": 0.2655
+      },
+      {
+        "q": "marmot",
+        "kind": "rare",
+        "hits": 22,
+        "first_ms": 0.267416,
+        "p50_ms": 0.198917,
+        "p95_ms": 0.21675,
+        "max_ms": 0.21675
+      },
+      {
+        "q": "seltzer",
+        "kind": "rare",
+        "hits": 21,
+        "first_ms": 0.237334,
+        "p50_ms": 0.174709,
+        "p95_ms": 0.193458,
+        "max_ms": 0.193458
+      },
+      {
+        "q": "hibiscus",
+        "kind": "rare",
+        "hits": 21,
+        "first_ms": 0.208167,
+        "p50_ms": 0.15620799999999999,
+        "p95_ms": 0.176334,
+        "max_ms": 0.176334
+      },
+      {
+        "q": "The quartzite",
+        "kind": "phrase",
+        "hits": 22,
+        "first_ms": 0.958792,
+        "p50_ms": 0.7730830000000001,
+        "p95_ms": 0.792917,
+        "max_ms": 0.792917
+      },
+      {
+        "q": "A harbor",
+        "kind": "phrase",
+        "hits": 50,
+        "first_ms": 14.275959,
+        "p50_ms": 13.905249999999999,
+        "p95_ms": 14.373333,
+        "max_ms": 14.373333
+      },
+      {
+        "q": "The tidal",
+        "kind": "phrase",
+        "hits": 50,
+        "first_ms": 12.734041999999999,
+        "p50_ms": 12.571959000000001,
+        "p95_ms": 13.080167,
+        "max_ms": 13.080167
+      },
+      {
+        "q": "Our pergola",
+        "kind": "phrase",
+        "hits": 6,
+        "first_ms": 0.1295,
+        "p50_ms": 0.0775,
+        "p95_ms": 0.084666,
+        "max_ms": 0.084666
+      },
+      {
+        "q": "arch*",
+        "kind": "prefix",
+        "hits": 50,
+        "first_ms": 17.005416999999998,
+        "p50_ms": 16.721708,
+        "p95_ms": 16.966167000000002,
+        "max_ms": 16.966167000000002
+      },
+      {
+        "q": "quar*",
+        "kind": "prefix",
+        "hits": 50,
+        "first_ms": 13.669749999999999,
+        "p50_ms": 13.155125,
+        "p95_ms": 16.648916,
+        "max_ms": 16.648916
+      },
+      {
+        "q": "harb*",
+        "kind": "prefix",
+        "hits": 50,
+        "first_ms": 13.358792,
+        "p50_ms": 12.5555,
+        "p95_ms": 13.274375,
+        "max_ms": 13.274375
+      },
+      {
+        "q": "tida*",
+        "kind": "prefix",
+        "hits": 50,
+        "first_ms": 11.422583,
+        "p50_ms": 10.49625,
+        "p95_ms": 11.013292,
+        "max_ms": 11.013292
+      },
+      {
+        "q": "amber field",
+        "kind": "title",
+        "hits": 50,
+        "first_ms": 10.376625,
+        "p50_ms": 9.880208,
+        "p95_ms": 10.612165999999998,
+        "max_ms": 10.612165999999998
+      }
+    ],
+    "p50_ms": 10.591334000000002,
+    "p95_ms": 16.966167000000002,
+    "max_ms": 16.966167000000002,
+    "rss_peak_mb": 382.46875,
+    "vault": "/Users/btaylor/Projects/1-Helio/bench/vaults/50000"
+  },
+  "incremental_ms": 83.968125,
+  "notes": 50009,
+  "db_mb": 257.66796875,
+  "adversarial": [
+    {
+      "path": "_adversarial/100k-blocks.md",
+      "shape": "100k-block list",
+      "bytes": 2725674,
+      "parse_ms": 28.356625,
+      "mb_s": 91.66835928804254,
+      "blocks": 100000
+    },
+    {
+      "path": "_adversarial/20mb-note.md",
+      "shape": "20 MiB mixed",
+      "bytes": 20971536,
+      "parse_ms": 762.9450420000001,
+      "mb_s": 26.214227968977433,
+      "blocks": 229954
+    },
+    {
+      "path": "_adversarial/5k-links.md",
+      "shape": "5k links",
+      "bytes": 260616,
+      "parse_ms": 4.206208999999999,
+      "mb_s": 59.08949974776129,
+      "blocks": 5000
+    },
+    {
+      "path": "_adversarial/structural-50k-items.md",
+      "shape": "50k items + 5k links",
+      "bytes": 2690537,
+      "parse_ms": 33.754791,
+      "mb_s": 76.01575830348713,
+      "blocks": 50000
+    },
+    {
+      "path": "_adversarial/unicode.md",
+      "shape": "unicode",
+      "bytes": 113,
+      "parse_ms": 0.014083,
+      "mb_s": 7.65214782034412,
+      "blocks": 3
+    },
+    {
+      "path": "_adversarial/crlf.md",
+      "shape": "CRLF",
+      "bytes": 44,
+      "parse_ms": 0.0030410000000000003,
+      "mb_s": 13.798641868423216,
+      "blocks": 2
+    },
+    {
+      "path": "_adversarial/empty.md",
+      "shape": "empty",
+      "bytes": 0,
+      "parse_ms": 0.000875,
+      "mb_s": 0.0,
+      "blocks": 0
+    },
+    {
+      "path": "_adversarial/one-5mb-line.md",
+      "shape": "single 5 MiB line",
+      "bytes": 5242880,
+      "parse_ms": 13.883958999999999,
+      "mb_s": 360.1278280928372,
+      "blocks": 1
+    },
+    {
+      "path": "_adversarial/level0/level1/level2/level3/level4/level5/level6/level7/level8/level9/level10/level11/level12/level13/level14/level15/level16/level17/level18/level19/leaf/leaf.md",
+      "shape": "20-deep folders",
+      "bytes": 20,
+      "parse_ms": 0.007500000000000001,
+      "mb_s": 2.5431315104166665,
+      "blocks": 2
+    }
+  ],
+  "rss_peak_mb": 382.46875
+}
