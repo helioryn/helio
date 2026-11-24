@@ -1,5 +1,7 @@
 import { basicSetup } from "codemirror";
+import { syntaxTree } from "@codemirror/language";
 import { markdown } from "@codemirror/lang-markdown";
+import type { SyntaxNode } from "@lezer/common";
 import {
   Compartment,
   EditorState,
@@ -20,6 +22,8 @@ export interface NoteEditorOptions {
   onOpenLink: (target: string) => void;
   /** Whether `target` names a note that exists; controls the link style. */
   isResolved: (target: string) => boolean;
+  /** Start in live preview rather than raw Markdown. */
+  livePreview: boolean;
 }
 
 /// `[[Target]]`, `[[Target|label]]`, `[[Target#Heading]]`, `![[embed]]`.
@@ -118,6 +122,176 @@ function linkClicks(options: NoteEditorOptions) {
   });
 }
 
+/// Nodes that are pure syntax and can disappear once the caret leaves the line.
+const MARK_NODES = new Set([
+  "EmphasisMark",
+  "CodeMark",
+  "StrikethroughMark",
+  "HeaderMark",
+  "QuoteMark",
+  "LinkMark",
+  "URL",
+]);
+
+/**
+ * Live preview: the cursor's line stays raw Markdown; everywhere else the
+ * syntax is hidden and the text is styled. Only visible ranges are parsed, and
+ * only single-line inline nodes are touched, so a 20 MB note stays cheap.
+ */
+function buildLivePreview(view: EditorView): DecorationSet {
+  const state = view.state;
+  const ranges: Range<Decoration>[] = [];
+  const activeLines = new Set<number>();
+  for (const selection of state.selection.ranges) {
+    const first = state.doc.lineAt(selection.from).number;
+    const last = state.doc.lineAt(selection.to).number;
+    for (let n = first; n <= last; n++) activeLines.add(n);
+  }
+
+  const hide = (from: number, to: number) => {
+    if (to > from) ranges.push(Decoration.replace({}).range(from, to));
+  };
+  const lineClass = (pos: number, cls: string) => {
+    const line = state.doc.lineAt(pos);
+    ranges.push(Decoration.line({ class: cls }).range(line.from));
+  };
+  const hideMarkChildren = (node: SyntaxNode) => {
+    for (let child = node.firstChild; child; child = child.nextSibling) {
+      if (MARK_NODES.has(child.name)) hide(child.from, child.to);
+    }
+  };
+  const singleLineInactive = (from: number, to: number): boolean => {
+    const first = state.doc.lineAt(from).number;
+    return state.doc.lineAt(to).number === first && !activeLines.has(first);
+  };
+
+  const tree = syntaxTree(state);
+  for (const { from, to } of view.visibleRanges) {
+    tree.iterate({
+      from,
+      to,
+      enter: (node) => {
+        const heading = /^ATXHeading([1-6])$/.exec(node.name);
+        if (heading) {
+          if (!singleLineInactive(node.from, node.to)) return false;
+          lineClass(node.from, `cm-lp-h${heading[1]}`);
+          const first = node.node.firstChild;
+          if (first && first.name === "HeaderMark") {
+            let end = first.to;
+            if (state.doc.sliceString(end, end + 1) === " ") end += 1;
+            hide(first.from, end);
+          }
+          return false;
+        }
+
+        switch (node.name) {
+          case "StrongEmphasis":
+          case "Emphasis":
+          case "Strikethrough":
+          case "InlineCode":
+          case "Link": {
+            if (!singleLineInactive(node.from, node.to)) return false;
+            const cls =
+              node.name === "StrongEmphasis"
+                ? "cm-lp-strong"
+                : node.name === "Emphasis"
+                  ? "cm-lp-em"
+                  : node.name === "Strikethrough"
+                    ? "cm-lp-strike"
+                    : node.name === "InlineCode"
+                      ? "cm-lp-code"
+                      : "cm-lp-link";
+            ranges.push(Decoration.mark({ class: cls }).range(node.from, node.to));
+            hideMarkChildren(node.node);
+            return false;
+          }
+          case "FencedCode":
+          case "CodeBlock": {
+            const visibleFirst = state.doc.lineAt(from).number;
+            const first = Math.max(state.doc.lineAt(node.from).number, visibleFirst);
+            const last = Math.min(
+              state.doc.lineAt(node.to).number,
+              state.doc.lineAt(to).number,
+            );
+            for (let n = first; n <= last; n++) {
+              ranges.push(
+                Decoration.line({ class: "cm-lp-codeblock" }).range(
+                  state.doc.line(n).from,
+                ),
+              );
+            }
+            return false;
+          }
+          case "Blockquote": {
+            const first = state.doc.lineAt(node.from).number;
+            const last = state.doc.lineAt(node.to).number;
+            let anyActive = false;
+            for (let n = first; n <= last; n++) anyActive ||= activeLines.has(n);
+            if (anyActive) return false;
+            for (let n = first; n <= last; n++) {
+              ranges.push(
+                Decoration.line({ class: "cm-lp-quote" }).range(
+                  state.doc.line(n).from,
+                ),
+              );
+            }
+            hideMarkChildren(node.node);
+            return false;
+          }
+          default:
+            return undefined;
+        }
+      },
+    });
+  }
+
+  // Wiki links are not part of the Markdown syntax tree. Outside the cursor
+  // line, show the label (or target) without the brackets.
+  const seen = new Set<number>();
+  for (const { from, to } of view.visibleRanges) {
+    let pos = from;
+    while (pos <= to) {
+      const line = state.doc.lineAt(pos);
+      if (!activeLines.has(line.number)) {
+        const re = new RegExp(WIKI_RE.source, "g");
+        let match: RegExpExecArray | null;
+        while ((match = re.exec(line.text))) {
+          const start = line.from + match.index;
+          if (seen.has(start)) continue;
+          seen.add(start);
+          const prefix = match[0].startsWith("!") ? 1 : 0;
+          const pipe = match[1].indexOf("|");
+          hide(start, start + prefix + 2 + (pipe >= 0 ? pipe + 1 : 0));
+          hide(start + match[0].length - 2, start + match[0].length);
+        }
+      }
+      if (line.to + 1 <= pos) break;
+      pos = line.to + 1;
+    }
+  }
+
+  return Decoration.set(ranges, true);
+}
+
+function livePreviewPlugin() {
+  return ViewPlugin.fromClass(
+    class {
+      decorations: DecorationSet;
+
+      constructor(view: EditorView) {
+        this.decorations = buildLivePreview(view);
+      }
+
+      update(update: ViewUpdate) {
+        if (update.docChanged || update.viewportChanged || update.selectionSet) {
+          this.decorations = buildLivePreview(update.view);
+        }
+      }
+    },
+    { decorations: (plugin) => plugin.decorations },
+  );
+}
+
 const helioTheme = EditorView.theme(
   {
     "&": {
@@ -152,6 +326,33 @@ const helioTheme = EditorView.theme(
     },
     ".cm-searchMatch": { backgroundColor: "var(--accent-soft)" },
     ".cm-searchMatch.cm-searchMatch-selected": { backgroundColor: "var(--selection)" },
+    ".cm-lp-h1": { fontSize: "1.75em", fontWeight: "700", lineHeight: "1.3" },
+    ".cm-lp-h2": { fontSize: "1.45em", fontWeight: "700", lineHeight: "1.3" },
+    ".cm-lp-h3": { fontSize: "1.22em", fontWeight: "700" },
+    ".cm-lp-h4": { fontSize: "1.08em", fontWeight: "700" },
+    ".cm-lp-h5": { fontSize: "1.02em", fontWeight: "700" },
+    ".cm-lp-h6": { fontSize: "0.98em", fontWeight: "700", color: "var(--muted)" },
+    ".cm-lp-strong": { fontWeight: "700" },
+    ".cm-lp-em": { fontStyle: "italic" },
+    ".cm-lp-strike": { textDecoration: "line-through", color: "var(--muted)" },
+    ".cm-lp-code": {
+      fontFamily: "var(--font-mono)",
+      fontSize: "0.9em",
+      backgroundColor: "var(--bg-elev)",
+      borderRadius: "4px",
+      padding: "1px 4px",
+    },
+    ".cm-lp-link": { color: "var(--accent)" },
+    ".cm-lp-codeblock": {
+      fontFamily: "var(--font-mono)",
+      fontSize: "0.92em",
+      backgroundColor: "var(--bg-elev)",
+    },
+    ".cm-lp-quote": {
+      borderLeft: "3px solid var(--border)",
+      paddingLeft: "16px",
+      color: "var(--fg-dim)",
+    },
     ".cm-wikilink": {
       color: "var(--accent)",
       cursor: "pointer",
@@ -193,6 +394,7 @@ export class NoteEditor {
   readonly view: EditorView;
   private suppress = false;
   private readOnly = new Compartment();
+  private livePreview = new Compartment();
 
   constructor(parent: HTMLElement, onChange: () => void, options: NoteEditorOptions) {
     this.view = new EditorView({
@@ -203,6 +405,7 @@ export class NoteEditor {
           basicSetup,
           markdown(),
           this.readOnly.of(EditorState.readOnly.of(false)),
+          this.livePreview.of(options.livePreview ? livePreviewPlugin() : []),
           EditorView.lineWrapping,
           helioTheme,
           wikiLinks(options),
@@ -225,6 +428,12 @@ export class NoteEditor {
       changes: { from: 0, to: this.view.state.doc.length, insert: text },
     });
     this.suppress = false;
+  }
+
+  setLivePreview(enabled: boolean): void {
+    this.view.dispatch({
+      effects: this.livePreview.reconfigure(enabled ? livePreviewPlugin() : []),
+    });
   }
 
   /** Recomputes link styling after notes are created, renamed or deleted. */

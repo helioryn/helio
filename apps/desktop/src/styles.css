@@ -440,6 +440,19 @@ kbd {
   white-space: nowrap;
 }
 
+.note-tools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+}
+
+.preview-toggle.active {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
 .save-state {
   font-size: 11px;
   color: var(--muted);

@@ -68,6 +68,7 @@ interface Shell {
   path: HTMLElement;
   words: HTMLElement;
   saveState: HTMLElement;
+  previewToggle: HTMLButtonElement;
   editorHost: HTMLElement;
   emptyState: HTMLElement;
   backlinks: HTMLElement;
@@ -102,6 +103,8 @@ let current: NoteContent | null = null;
 let openSequence = 0;
 let lineEnding = "\n";
 let readOnly = false;
+/// Live preview hides Markdown syntax outside the cursor line.
+let livePreviewOn = localStorage.getItem("helio:live-preview") !== "0";
 
 let dirty = false;
 let lastSavedAt = 0;
@@ -326,7 +329,15 @@ function shellTemplate(): string {
           <div class="note-title" data-ref="title">No note open</div>
           <div class="note-path" data-ref="path"></div>
         </div>
-        <span class="save-state" data-ref="saveState">Ready</span>
+        <div class="note-tools">
+          <button
+            class="ghost-btn preview-toggle"
+            data-action="toggle-preview"
+            data-ref="previewToggle"
+            title="Live preview: hide Markdown syntax outside the current line"
+          >Preview</button>
+          <span class="save-state" data-ref="saveState">Ready</span>
+        </div>
       </header>
       <div class="progress" data-ref="progress" hidden>
         <div class="progress-track"><div class="progress-fill" data-ref="progressFill"></div></div>
@@ -390,6 +401,7 @@ function renderShell(): void {
     path: ref(root, "path"),
     words: ref(root, "words"),
     saveState: ref(root, "saveState"),
+    previewToggle: ref(root, "previewToggle"),
     editorHost: ref(root, "editorHost"),
     emptyState: ref(root, "emptyState"),
     backlinks: ref(root, "backlinks"),
@@ -404,9 +416,11 @@ function renderShell(): void {
   };
 
   shell.vaultName.textContent = info?.name ?? "Helio";
+  shell.previewToggle.classList.toggle("active", livePreviewOn);
   editor = new NoteEditor(shell.editorHost, onEditorChange, {
     onOpenLink: (target) => void followWikiLink(target),
     isResolved: (target) => findNote(target) !== undefined,
+    livePreview: livePreviewOn,
   });
   shell.emptyState.hidden = true;
 
@@ -438,6 +452,12 @@ function renderShell(): void {
         break;
       case "new-folder":
         openPalette("folder");
+        break;
+      case "toggle-preview":
+        livePreviewOn = !livePreviewOn;
+        editor?.setLivePreview(livePreviewOn);
+        localStorage.setItem("helio:live-preview", livePreviewOn ? "1" : "0");
+        shell?.previewToggle.classList.toggle("active", livePreviewOn);
         break;
     }
   });

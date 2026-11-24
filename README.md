@@ -51,9 +51,11 @@ The desktop shell (`apps/desktop`) is a Tauri 2 window over the same core:
   creates a note inside it.
 - Full-text search in the sidebar with highlighted snippets, plus ⌘K quick open,
   ⌘N new note and ⌘⇧N new folder.
-- CodeMirror 6 Markdown source editing, autosaved 500 ms after the last
-  keystroke, with an atomic write and an immediate one-note reindex. Wiki links
-  are styled in place and clickable; ⌥-click puts the caret inside one.
+- CodeMirror 6 with live preview: headings, bold/italic, inline code, quotes and
+  wiki links are styled in place while the syntax is hidden outside the cursor's
+  line, which stays raw for editing. A **Preview** toggle returns to plain
+  Markdown. Autosave lands 500 ms after the last keystroke, with an atomic write
+  and an immediate one-note reindex; ⌥-click puts the caret inside a link.
 - External edits (iCloud, git, another editor) arrive through the watcher and
   reconcile in place, without a full rescan.
 - First run offers a generated sample compendium; any Markdown folder —
@@ -62,8 +64,8 @@ The desktop shell (`apps/desktop`) is a Tauri 2 window over the same core:
 Clicking a wiki link opens the note; if it does not exist yet, Helio creates it
 at the path the link names. Attachments are recognised but not previewed.
 
-Not built yet: moving existing notes between folders, live preview, graph view,
-tabs, rename, sync/CRDT, plugins, mobile.
+Not built yet: moving existing notes between folders, graph view, tabs, rename,
+sync/CRDT, plugins, mobile.
 
 ## Layout
 
