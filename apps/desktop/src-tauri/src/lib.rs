@@ -93,6 +93,29 @@ struct LinkDto {
 }
 
 #[derive(Serialize, Clone)]
+struct GraphNodeDto {
+    id: String,
+    label: String,
+    path: Option<String>,
+    degree: u32,
+    missing: bool,
+}
+
+#[derive(Serialize, Clone)]
+struct GraphEdgeDto {
+    source: String,
+    target: String,
+}
+
+#[derive(Serialize, Clone)]
+struct GraphDto {
+    nodes: Vec<GraphNodeDto>,
+    edges: Vec<GraphEdgeDto>,
+    focus: Option<String>,
+    truncated: bool,
+}
+
+#[derive(Serialize, Clone)]
 struct SyncOutcome {
     parsed: u64,
     updates: Vec<NoteMeta>,
@@ -570,6 +593,53 @@ async fn outgoing(path: String, state: State<'_, AppState>) -> Result<Vec<LinkDt
 /// Called by the UI after a `vault-changed` event: brings those paths into the
 /// index and reports what changed, so the note list can be patched without
 /// re-fetching 50,000 titles.
+/// The link graph around a note, or a degree-capped overview of the whole
+/// compendium.
+#[tauri::command]
+async fn graph(
+    focus: Option<String>,
+    whole: bool,
+    state: State<'_, AppState>,
+) -> Result<GraphDto, String> {
+    let session = state.session.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let guard = session.lock().map_err(|_| "compendium lock poisoned")?;
+        let s = guard.as_ref().ok_or("no compendium is open")?;
+        let raw = if whole {
+            s.index.graph(None, 1, 300).map_err(|e| e.to_string())?
+        } else {
+            s.index
+                .graph(focus.as_deref(), 2, 150)
+                .map_err(|e| e.to_string())?
+        };
+        Ok::<_, String>(GraphDto {
+            focus: raw.focus.map(|id| id.to_string()),
+            truncated: raw.truncated,
+            nodes: raw
+                .nodes
+                .into_iter()
+                .map(|node| GraphNodeDto {
+                    id: node.id.to_string(),
+                    label: node.label,
+                    path: node.path,
+                    degree: node.degree,
+                    missing: node.missing,
+                })
+                .collect(),
+            edges: raw
+                .edges
+                .into_iter()
+                .map(|edge| GraphEdgeDto {
+                    source: edge.source.to_string(),
+                    target: edge.target.to_string(),
+                })
+                .collect(),
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 async fn sync_external(
     paths: Vec<String>,
@@ -636,6 +706,7 @@ pub fn run() {
             search,
             backlinks,
             outgoing,
+            graph,
             sync_external,
             vault_stats,
         ])

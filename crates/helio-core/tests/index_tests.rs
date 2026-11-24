@@ -254,6 +254,68 @@ fn list_dirs_includes_empty_folders_and_skips_noise() {
 }
 
 #[test]
+fn local_graph_follows_links_both_ways() {
+    let dir = vault();
+    let root = dir.path();
+    write(root, "a.md", "# A\n\n[[b]]\n");
+    write(root, "b.md", "# B\n\n[[c]]\n");
+    write(root, "c.md", "# C\n");
+
+    let mut index = open(root);
+    sync(&mut index);
+
+    let one = index.graph(Some("a.md"), 1, 100).unwrap();
+    assert_eq!(one.nodes.len(), 2, "a and its neighbour b");
+    assert_eq!(one.edges.len(), 1);
+    assert!(one.focus.is_some());
+
+    let two = index.graph(Some("a.md"), 2, 100).unwrap();
+    assert_eq!(two.nodes.len(), 3, "c is two hops away");
+    assert_eq!(two.edges.len(), 2);
+
+    // A backlink is a neighbour too.
+    let c_graph = index.graph(Some("c.md"), 1, 100).unwrap();
+    assert_eq!(c_graph.nodes.len(), 2);
+}
+
+#[test]
+fn graph_shows_missing_targets_as_ghosts() {
+    let dir = vault();
+    let root = dir.path();
+    write(root, "a.md", "# A\n\n[[b]] and [[Nowhere]]\n");
+    write(root, "b.md", "# B\n");
+
+    let mut index = open(root);
+    sync(&mut index);
+
+    let graph = index.graph(Some("a.md"), 1, 100).unwrap();
+    let ghost = graph.nodes.iter().find(|n| n.missing).expect("ghost node");
+    assert_eq!(ghost.label, "Nowhere");
+    assert!(ghost.path.is_none());
+    assert!(graph.edges.iter().any(|e| e.target == ghost.id));
+}
+
+#[test]
+fn whole_graph_caps_by_degree() {
+    let dir = vault();
+    let root = dir.path();
+    write(root, "hub.md", "[[a]] [[b]] [[c]]\n");
+    for name in ["a", "b", "c", "lonely"] {
+        write(root, &format!("{name}.md"), &format!("# {name}\n"));
+    }
+
+    let mut index = open(root);
+    sync(&mut index);
+
+    let all = index.graph(None, 1, 100).unwrap();
+    assert_eq!(all.nodes.len(), 4, "lonely has no links and is omitted");
+    assert_eq!(all.focus, None);
+
+    let capped = index.graph(None, 1, 2).unwrap();
+    assert_eq!(capped.nodes.len(), 2);
+}
+
+#[test]
 fn reset_rebuilds_from_markdown() {
     let dir = vault();
     let root = dir.path();

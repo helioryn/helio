@@ -54,6 +54,26 @@ export interface Link {
   kind: string;
 }
 
+export interface GraphNode {
+  id: string;
+  label: string;
+  path: string | null;
+  degree: number;
+  missing: boolean;
+}
+
+export interface GraphEdge {
+  source: string;
+  target: string;
+}
+
+export interface GraphData {
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+  focus: string | null;
+  truncated: boolean;
+}
+
 export interface SyncOutcome {
   parsed: number;
   updates: NoteMeta[];
@@ -84,6 +104,8 @@ export const api = {
     invoke<SearchHit[]>("search", { text, tag, limit }),
   backlinks: (path: string) => invoke<NoteMeta[]>("backlinks", { path }),
   outgoing: (path: string) => invoke<Link[]>("outgoing", { path }),
+  graph: (focus: string | null, whole: boolean) =>
+    invoke<GraphData>("graph", { focus, whole }),
   syncExternal: (paths: string[]) => invoke<SyncOutcome>("sync_external", { paths }),
   vaultStats: () => invoke<Stats>("vault_stats"),
   onIndexProgress: (cb: (p: IndexProgress) => void): Promise<UnlistenFn> =>

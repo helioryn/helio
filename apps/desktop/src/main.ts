@@ -11,6 +11,7 @@ import {
   type VaultInfo,
 } from "./api";
 import { NoteEditor } from "./editor";
+import { renderGraph, type GraphNode } from "./graph";
 import "./styles.css";
 
 /* --------------------------------------------------------------- helpers */
@@ -69,6 +70,11 @@ interface Shell {
   words: HTMLElement;
   saveState: HTMLElement;
   previewToggle: HTMLButtonElement;
+  graphPanel: HTMLElement;
+  graphCanvas: HTMLElement;
+  graphHint: HTMLElement;
+  graphLocal: HTMLButtonElement;
+  graphAll: HTMLButtonElement;
   editorHost: HTMLElement;
   emptyState: HTMLElement;
   backlinks: HTMLElement;
@@ -105,6 +111,8 @@ let lineEnding = "\n";
 let readOnly = false;
 /// Live preview hides Markdown syntax outside the cursor line.
 let livePreviewOn = localStorage.getItem("helio:live-preview") !== "0";
+let graphOpen = false;
+let graphCleanup: (() => void) | null = null;
 
 let dirty = false;
 let lastSavedAt = 0;
@@ -330,6 +338,7 @@ function shellTemplate(): string {
           <div class="note-path" data-ref="path"></div>
         </div>
         <div class="note-tools">
+          <button class="ghost-btn" data-action="toggle-graph" title="Link graph">Graph</button>
           <button
             class="ghost-btn preview-toggle"
             data-action="toggle-preview"
@@ -355,6 +364,18 @@ function shellTemplate(): string {
         <span class="spacer"></span>
         <span class="muted">Plain Markdown · saved to disk</span>
       </footer>
+
+      <div class="graph-panel" data-ref="graphPanel" hidden>
+        <header class="graph-head">
+          <div class="seg">
+            <button class="active" data-action="graph-local" data-ref="graphLocal">Local</button>
+            <button data-action="graph-all" data-ref="graphAll">Compendium</button>
+          </div>
+          <span class="graph-hint" data-ref="graphHint"></span>
+          <button class="ghost-btn" data-action="graph-close">Close</button>
+        </header>
+        <div class="graph-canvas" data-ref="graphCanvas"></div>
+      </div>
     </main>
 
     <aside class="rail">
@@ -402,6 +423,11 @@ function renderShell(): void {
     words: ref(root, "words"),
     saveState: ref(root, "saveState"),
     previewToggle: ref(root, "previewToggle"),
+    graphPanel: ref(root, "graphPanel"),
+    graphCanvas: ref(root, "graphCanvas"),
+    graphHint: ref(root, "graphHint"),
+    graphLocal: ref(root, "graphLocal"),
+    graphAll: ref(root, "graphAll"),
     editorHost: ref(root, "editorHost"),
     emptyState: ref(root, "emptyState"),
     backlinks: ref(root, "backlinks"),
@@ -458,6 +484,19 @@ function renderShell(): void {
         editor?.setLivePreview(livePreviewOn);
         localStorage.setItem("helio:live-preview", livePreviewOn ? "1" : "0");
         shell?.previewToggle.classList.toggle("active", livePreviewOn);
+        break;
+      case "toggle-graph":
+        if (graphOpen) closeGraph();
+        else void openGraph(!current);
+        break;
+      case "graph-local":
+        void openGraph(false);
+        break;
+      case "graph-all":
+        void openGraph(true);
+        break;
+      case "graph-close":
+        closeGraph();
         break;
     }
   });
@@ -716,6 +755,7 @@ function renderHits(): void {
 
 async function openNote(path: string, opts: { focus?: boolean } = {}): Promise<void> {
   if (!info || !editor) return;
+  if (graphOpen) closeGraph();
   if (dirty) await saveNow();
   const sequence = ++openSequence;
   try {
@@ -938,6 +978,59 @@ async function followWikiLink(rawTarget: string): Promise<void> {
     toast(`Created ${created.path}`);
   } catch (error) {
     toast(`Could not create ${target}: ${message(error)}`);
+  }
+}
+
+async function openGraph(whole: boolean): Promise<void> {
+  if (!shell) return;
+  if (!whole && !current) {
+    toast("Open a note first, or use the compendium graph.");
+    return;
+  }
+
+  graphCleanup?.();
+  graphCleanup = null;
+  shell.graphCanvas.replaceChildren();
+  graphOpen = true;
+  shell.graphPanel.hidden = false;
+  shell.graphLocal.classList.toggle("active", !whole);
+  shell.graphAll.classList.toggle("active", whole);
+  shell.graphLocal.disabled = !current;
+  shell.graphHint.textContent = "Building graph…";
+
+  try {
+    const data = await api.graph(whole ? null : current?.path ?? null, whole);
+    if (!graphOpen) return;
+    graphCleanup = renderGraph(shell.graphCanvas, data, (node) => {
+      void openGraphNode(node);
+    });
+    const parts = [
+      `${formatNumber(data.nodes.length)} notes`,
+      `${formatNumber(data.edges.length)} links`,
+    ];
+    if (data.truncated) parts.push("showing a subset");
+    shell.graphHint.textContent = `${parts.join(" · ")} — click a node to open it`;
+  } catch (error) {
+    closeGraph();
+    toast(`Could not build the graph: ${message(error)}`);
+  }
+}
+
+async function openGraphNode(node: GraphNode): Promise<void> {
+  closeGraph();
+  if (node.path) await openNote(node.path);
+  else await followWikiLink(node.label);
+}
+
+function closeGraph(): void {
+  graphOpen = false;
+  if (graphCleanup) {
+    graphCleanup();
+    graphCleanup = null;
+  }
+  if (shell) {
+    shell.graphPanel.hidden = true;
+    shell.graphCanvas.replaceChildren();
   }
 }
 
@@ -1236,6 +1329,11 @@ async function submitPalette(): Promise<void> {
 
 function bindGlobalKeys(): void {
   document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && graphOpen && (!shell || shell.palette.hidden)) {
+      event.preventDefault();
+      closeGraph();
+      return;
+    }
     const mod = event.metaKey || event.ctrlKey;
     if (!mod) return;
     const key = event.key.toLowerCase();

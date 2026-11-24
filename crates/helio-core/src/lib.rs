@@ -5,6 +5,7 @@
 //! graph and search. It never opens a window and never touches the network.
 
 pub mod error;
+pub mod graph;
 pub mod index;
 pub mod parse;
 pub mod search;
@@ -12,6 +13,7 @@ pub mod vault;
 pub mod watch;
 
 pub use error::{Error, Result};
+pub use graph::{Graph, GraphEdge, GraphNode};
 pub use index::{Index, IndexOptions, IndexStats, NoteRow, Progress, Stage, SyncStats, Timings};
 pub use parse::{Block, BlockKind, Frontmatter, Heading, LinkKind, LinkRef, ParsedNote};
 pub use search::{SearchHit, SearchQuery};
