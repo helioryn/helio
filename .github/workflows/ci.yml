@@ -1,0 +1,77 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Nightly full gate on a quiet runner; PRs only run the smoke gate.
+    - cron: "17 4 * * *"
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Tests
+        run: cargo test --workspace
+
+  bench-smoke:
+    name: bench smoke (1k)
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build harness
+        run: cargo build --release -p helio-bench
+      - name: Generate 1k vault
+        run: ./target/release/helio-bench gen --out bench/vaults/1k --notes 1000 --seed 42
+      - name: Gate (relaxed for shared runners)
+        run: ./target/release/helio-bench gate --vault bench/vaults/1k --repeat 2 --multiplier 3
+
+  bench-nightly:
+    name: gate (50k)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build harness
+        run: cargo build --release -p helio-bench
+      - name: Generate 50k vault
+        run: ./target/release/helio-bench gen --out bench/vaults/50k --notes 50000 --seed 42
+      - name: Gate
+        # Shared runners are ~2x slower than a dev machine; the JSON is the
+        # long-term signal, the multiplier only stops the job flapping.
+        run: ./target/release/helio-bench gate --vault bench/vaults/50k --repeat 3 --multiplier 2 --json bench/out/50k-gate.json
+      - name: Full suite
+        run: ./target/release/helio-bench suite --vault bench/vaults/50k --repeat 5 --json bench/out/50k-suite.json
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bench-50k
+          path: bench/out/
+          retention-days: 90
