@@ -1,6 +1,6 @@
 import { basicSetup } from "codemirror";
 import { markdown } from "@codemirror/lang-markdown";
-import { EditorState } from "@codemirror/state";
+import { Compartment, EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 
 /**
@@ -61,6 +61,7 @@ const helioTheme = EditorView.theme(
 export class NoteEditor {
   readonly view: EditorView;
   private suppress = false;
+  private readOnly = new Compartment();
 
   constructor(parent: HTMLElement, onChange: () => void) {
     this.view = new EditorView({
@@ -70,6 +71,7 @@ export class NoteEditor {
         extensions: [
           basicSetup,
           markdown(),
+          this.readOnly.of(EditorState.readOnly.of(false)),
           EditorView.lineWrapping,
           helioTheme,
           EditorView.updateListener.of((update) => {
@@ -90,6 +92,13 @@ export class NoteEditor {
       changes: { from: 0, to: this.view.state.doc.length, insert: text },
     });
     this.suppress = false;
+  }
+
+  /** Used for notes too large to render until block rendering exists. */
+  setReadOnly(value: boolean): void {
+    this.view.dispatch({
+      effects: this.readOnly.reconfigure(EditorState.readOnly.of(value)),
+    });
   }
 
   focus(): void {

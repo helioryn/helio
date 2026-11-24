@@ -94,6 +94,7 @@ let byTitle = new Map<string, NoteMeta>();
 let current: NoteContent | null = null;
 let openSequence = 0;
 let lineEnding = "\n";
+let readOnly = false;
 
 let dirty = false;
 let lastSavedAt = 0;
@@ -510,6 +511,23 @@ async function openNote(path: string, opts: { focus?: boolean } = {}): Promise<v
     current = content;
     // Keep CRLF vaults as CRLF. CodeMirror works in LF internally.
     lineEnding = content.contents.includes("\r\n") ? "\r\n" : "\n";
+
+    // The strategy's ceiling is a 20 MB note rendered from blocks. Until that
+    // renderer exists, loading one into CodeMirror would freeze the window, so
+    // the file is left untouched on disk and the editor explains why.
+    const tooLarge = content.contents.length > 2_000_000;
+    readOnly = tooLarge;
+    editor.setReadOnly(tooLarge);
+    if (tooLarge) {
+      const mb = (content.contents.length / (1024 * 1024)).toFixed(1);
+      editor.setValue(
+        `This note is ${mb} MB.\n\n` +
+          "Helio's streaming block renderer is not built yet, so very large notes are not opened in the editor. " +
+          "The file on disk is untouched — open it in another editor if you need it.\n",
+      );
+    } else {
+      editor.setValue(content.contents);
+    }
     editor.setValue(content.contents);
     dirty = false;
     lastSavedAt = Date.now();
@@ -520,7 +538,7 @@ async function openNote(path: string, opts: { focus?: boolean } = {}): Promise<v
       shell.emptyState.hidden = true;
       shell.editorHost.style.display = "";
       setWords(content.words);
-      setSaveState("Saved");
+      setSaveState(tooLarge ? "Read-only · large note" : "Saved");
     }
     document.title = `${content.title} — Helio`;
     localStorage.setItem(lastKey(), path);
@@ -556,7 +574,7 @@ function onEditorChange(): void {
 }
 
 async function saveNow(): Promise<void> {
-  if (!current || !editor || !dirty) return;
+  if (!current || !editor || !dirty || readOnly) return;
   const path = current.path;
   const text =
     lineEnding === "\r\n" ? editor.value.replace(/\n/g, "\r\n") : editor.value;
@@ -773,6 +791,11 @@ async function flushExternal(): Promise<void> {
 
 function applyExternal(fresh: NoteContent): void {
   if (!editor) return;
+  // Never swap a huge external edit into the editor; the read-only placeholder
+  // stays and the file is safe on disk.
+  if (fresh.contents.length > 2_000_000) return;
+  readOnly = false;
+  editor.setReadOnly(false);
   current = fresh;
   lineEnding = fresh.contents.includes("\r\n") ? "\r\n" : "\n";
   editor.setValue(fresh.contents.replace(/\r\n/g, "\n"));
