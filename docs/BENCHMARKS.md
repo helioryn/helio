@@ -20,6 +20,8 @@ These matter more than the raw numbers, because "open" and "memory" are elastic.
 | **Search first** | The very first execution of a query after open, no warm-up. Reported per query because that is what a user feels on their first keystroke. |
 | **Memory** | Peak RSS (`getrusage(RUSAGE_SELF).ru_maxrss`) of the warm-open process. Peak, not settled: a transient spike fails the gate. |
 | **Incremental** | Append one line to one ordinary note, then `sync`. Dominated by re-walking the vault (69 ms of the 84 ms at 50k). |
+| **Save** | `Index::save_note`: atomic write, reindex that one note, return. Measured around the whole call including a verifying search. |
+| **External edit** | Write the file directly (as iCloud/git would), wait for the watcher batch, `sync_paths`, then search for the new token. Includes the 100 ms debounce. |
 
 The gate runs each measurement in a **child process**, so an earlier stage's
 allocations cannot inflate the memory number. `helio-bench gate` builds the
@@ -145,6 +147,27 @@ process peaks at ~303 MB while a warm open sits at 60 MB.
    cancellation, no query planner tuning beyond FTS5 defaults. A UI needs the
    former; none of it changes the p95 materially at these sizes.
 
+## Edit latency
+
+The gate is about opening and searching; this is the loop a user lives in.
+
+| Path | p50 | p95 | Notes |
+|---|---|---|---|
+| In-app save → searchable (50k) | **5.5 ms** | 15.2 ms | atomic write + fsync + one-note reindex + search |
+| In-app save → searchable (1k) | 4.4 ms | 6.8 ms | |
+| External edit → searchable (50k) | 110 ms | 122 ms | 100 ms is the watcher debounce; index work is ~4 ms |
+| External edit → searchable (1k) | 110.6 ms | 120.2 ms | |
+
+The watcher's debounce is configurable and dominates the external path by
+design: coalescing an editor's multi-syscall save into one index pass is worth
+100 ms. The direct save path does not wait for the watcher at all — the watcher
+event that follows is a no-op because size, mtime and content hash already
+match.
+
+Both paths are exercised by `helio-bench edit-latency`, which also asserts that
+each new token becomes searchable exactly once, so a pass cannot come from
+stale data.
+
 ### Raw reports for this run
 
 The JSON behind the tables above is committed, so the numbers can be checked
@@ -152,6 +175,7 @@ without regenerating 200 MB of fixtures:
 
 - `docs/reports/1k-suite.json`, `10k-suite.json`, `50k-suite.json`
 - `docs/reports/50k-gate.json`
+- `docs/reports/50k-edit.json`
 
 Each file includes the machine string, every per-query latency, every open run,
 and the manifest that produced it.

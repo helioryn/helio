@@ -1,3 +1,4 @@
+mod edit;
 mod metrics;
 mod rng;
 mod vaultgen;
@@ -62,6 +63,17 @@ enum Cmd {
         #[arg(long, default_value_t = 5)]
         repeat: usize,
     },
+    /// Measure write → watcher → index → searchable, and the direct save path.
+    EditLatency {
+        #[arg(long)]
+        vault: PathBuf,
+        #[arg(long, default_value_t = 20)]
+        rounds: usize,
+        #[arg(long, default_value_t = 100)]
+        debounce_ms: u64,
+        #[arg(long)]
+        json: Option<PathBuf>,
+    },
     /// Everything, in one process, as a human-readable table.
     Suite {
         #[arg(long)]
@@ -105,6 +117,12 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         Cmd::Index { vault } => cmd_index(&vault),
         Cmd::Open { vault, repeat } => cmd_open(&vault, repeat),
         Cmd::Search { vault, repeat } => cmd_search(&vault, repeat),
+        Cmd::EditLatency {
+            vault,
+            rounds,
+            debounce_ms,
+            json,
+        } => cmd_edit_latency(&vault, rounds, debounce_ms, json.as_deref()),
         Cmd::Suite {
             vault,
             repeat,
@@ -394,6 +412,48 @@ struct AdversarialTiming {
     parse_ms: f64,
     mb_s: f64,
     blocks: usize,
+}
+
+fn cmd_edit_latency(
+    vault: &Path,
+    rounds: usize,
+    debounce_ms: u64,
+    json: Option<&Path>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let report = edit::run(vault, rounds, debounce_ms)?;
+    println!("vault        {}", report.vault);
+    println!(
+        "rounds       {} edits across {} notes, {} ms debounce",
+        report.rounds, report.notes_available, report.debounce_ms
+    );
+    println!();
+    println!("external edit (write → watcher → index → searchable)");
+    println!(
+        "  watch      {:>7.1} ms p50   {:>7.1} ms p95",
+        report.watch_p50_ms, report.watch_p95_ms
+    );
+    println!(
+        "  total      {:>7.1} ms p50   {:>7.1} ms p95",
+        report.external_total_p50_ms, report.external_total_p95_ms
+    );
+    println!("in-app save (Index::save_note → searchable)");
+    println!(
+        "  total      {:>7.1} ms p50   {:>7.1} ms p95",
+        report.direct_p50_ms, report.direct_p95_ms
+    );
+    println!(
+        "search       {:>7.1} ms p50   {:>7.1} ms p95   (verification queries)",
+        report.search_p50_ms, report.search_p95_ms
+    );
+
+    if let Some(path) = json {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(path, serde_json::to_string_pretty(&report)?)?;
+        println!("\njson written to {}", path.display());
+    }
+    Ok(())
 }
 
 fn cmd_suite(

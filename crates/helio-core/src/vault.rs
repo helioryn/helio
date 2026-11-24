@@ -175,6 +175,60 @@ impl Vault {
         self.config.extensions.iter().any(|e| e == &ext)
     }
 
+    /// Vault-relative path for an absolute path, if it is inside the vault.
+    pub fn rel_from_path(&self, path: &Path) -> Option<String> {
+        relative_path(&self.root, path)
+    }
+
+    /// True for paths the index cares about. Hidden files, ignored directories
+    /// and non-note extensions are all rejected here, which is also what stops
+    /// the watcher from reacting to its own `.helio/` writes.
+    pub fn is_watched_rel(&self, rel: &str) -> bool {
+        if !self.is_note_path(Path::new(rel)) {
+            return false;
+        }
+        for part in rel.split('/') {
+            if part.is_empty() || part.starts_with('.') {
+                return false;
+            }
+            if self.config.ignore_dirs.iter().any(|d| d == part) {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Writes a file atomically: temp file in the same directory, fsync, rename.
+    /// A reader (or a crash) sees either the old contents or the new ones.
+    pub fn write_file(&self, rel: &str, contents: &[u8]) -> Result<PathBuf> {
+        let rel = sanitize_rel(rel)?;
+        let path = self.root.join(&rel);
+        let parent = path
+            .parent()
+            .ok_or_else(|| Error::InvalidPath(rel.clone()))?
+            .to_path_buf();
+        std::fs::create_dir_all(&parent)?;
+
+        let file_name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .ok_or_else(|| Error::InvalidPath(rel.clone()))?;
+        let tmp = parent.join(format!(".{file_name}.helio-tmp-{}", std::process::id()));
+        {
+            use std::io::Write;
+            let mut f = std::fs::File::create(&tmp)?;
+            f.write_all(contents)?;
+            f.sync_all()?;
+        }
+        match std::fs::rename(&tmp, &path) {
+            Ok(()) => Ok(path),
+            Err(e) => {
+                let _ = std::fs::remove_file(&tmp);
+                Err(e.into())
+            }
+        }
+    }
+
     pub fn read(&self, rel: &str) -> Result<String> {
         self.read_file(&self.root.join(rel))
     }
@@ -200,6 +254,30 @@ fn relative_path(root: &Path, path: &Path) -> Option<String> {
         out.push_str(&part.as_os_str().to_string_lossy());
     }
     Some(out)
+}
+
+/// Rejects absolute paths, parent traversal and empty names. Vault writes must
+/// never escape the vault root, whatever a plugin or an imported link asks for.
+pub fn sanitize_rel(rel: &str) -> Result<String> {
+    let rel = rel.replace('\\', "/");
+    // Reject absolute paths and Windows drive prefixes; a colon elsewhere is a
+    // legal filename character ("10:30 standup.md") and must keep working.
+    let drive_prefix = rel.len() >= 2 && rel.as_bytes()[1] == b':';
+    if rel.starts_with('/') || drive_prefix {
+        return Err(Error::InvalidPath(rel));
+    }
+    let mut parts = Vec::new();
+    for part in rel.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => return Err(Error::InvalidPath(rel)),
+            p => parts.push(p),
+        }
+    }
+    if parts.is_empty() {
+        return Err(Error::InvalidPath(rel));
+    }
+    Ok(parts.join("/"))
 }
 
 pub fn mtime_ns(meta: &std::fs::Metadata) -> i64 {

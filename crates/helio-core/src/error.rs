@@ -16,6 +16,12 @@ pub enum Error {
 
     #[error("query error: {0}")]
     Query(String),
+
+    #[error("watcher error: {0}")]
+    Watch(String),
+
+    #[error("invalid vault path: {0}")]
+    InvalidPath(String),
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;

@@ -536,7 +536,7 @@ impl Index {
         let now = now_ms();
         // Every id touched by this batch, in insertion order. Used to resolve
         // only the links that can possibly have changed.
-        let mut renamed = Vec::new();
+        let mut touched = Vec::new();
         for ready in batch.drain(..) {
             // A rename keeps the row (and all children) and only moves identity.
             if ready.is_new {
@@ -561,7 +561,7 @@ impl Index {
                         params![ready.parsed.title, id],
                     )?;
                     stats.notes_renamed += 1;
-                    renamed.push(id);
+                    touched.push(id);
                     continue;
                 }
             }
@@ -613,10 +613,124 @@ impl Index {
 
             delete_children(&tx, id)?;
             insert_children(&tx, id, &ready.parsed)?;
-            renamed.push(id);
+            touched.push(id);
         }
         tx.commit()?;
-        Ok(renamed)
+        Ok(touched)
+    }
+
+    /// Reconciles a specific set of vault-relative paths without walking the
+    /// vault. This is the save path: an edit costs one stat, one parse and one
+    /// note's rows, not a 50,000-file scan.
+    ///
+    /// Any disappearance falls back to a full `sync`, because deletes, renames
+    /// and ghost resolution all need the whole picture. Bulk batches do the same
+    /// to keep the parallel pipeline.
+    pub fn sync_paths(&mut self, rels: &[String]) -> Result<SyncStats> {
+        let started = Instant::now();
+        let mut wanted: Vec<String> = Vec::with_capacity(rels.len());
+        for rel in rels {
+            let rel = rel.replace('\\', "/");
+            if !self.vault.is_watched_rel(&rel) {
+                continue;
+            }
+            if !wanted.contains(&rel) {
+                wanted.push(rel);
+            }
+        }
+
+        if wanted.is_empty() {
+            return Ok(SyncStats {
+                notes_total: self.note_count()?,
+                elapsed_ms: ms(started.elapsed()),
+                ..SyncStats::default()
+            });
+        }
+
+        let vanished = wanted
+            .iter()
+            .any(|rel| !self.vault.root().join(rel).is_file());
+        if vanished || wanted.len() > 500 {
+            return self.sync(|_| {});
+        }
+
+        let mut stats = SyncStats::default();
+        let mut ready: Vec<ReadyNote> = Vec::with_capacity(wanted.len());
+        for rel in &wanted {
+            let path = self.vault.root().join(rel);
+            let meta = std::fs::metadata(&path)?;
+            let size = meta.len();
+            let mtime = crate::vault::mtime_ns(&meta);
+
+            let existing: Option<(i64, i64, Vec<u8>)> = self
+                .conn
+                .query_row(
+                    "SELECT size, mtime_ns, content_hash FROM notes WHERE path_lc = ?1 LIMIT 1",
+                    params![path_key(rel)],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .optional()?;
+            if let Some((s, m, _)) = &existing {
+                if *s == size as i64 && *m == mtime {
+                    stats.notes_unchanged += 1;
+                    continue;
+                }
+            }
+
+            let bytes = std::fs::read(&path)?;
+            let hash = short_hash(&bytes);
+            // A save that rewrote identical bytes (an editor, a sync tool) only
+            // needs its mtime refreshed, not a re-parse.
+            if let Some((_, _, old_hash)) = &existing {
+                if old_hash.len() >= 16 && old_hash[..16] == hash {
+                    self.conn.execute(
+                        "UPDATE notes SET size = ?1, mtime_ns = ?2 WHERE path_lc = ?3",
+                        params![size as i64, mtime, path_key(rel)],
+                    )?;
+                    stats.notes_unchanged += 1;
+                    continue;
+                }
+            }
+            let source = match String::from_utf8(bytes) {
+                Ok(s) => s,
+                Err(e) => String::from_utf8_lossy(e.as_bytes()).into_owned(),
+            };
+            let parsed = parse::parse(rel, &source);
+            stats.bytes_read += size;
+            ready.push(ReadyNote {
+                file: crate::vault::DiscoveredFile {
+                    rel: rel.clone(),
+                    path,
+                    size,
+                    mtime_ns: mtime,
+                },
+                hash,
+                parsed,
+                is_new: existing.is_none(),
+            });
+        }
+
+        if !ready.is_empty() {
+            stats.notes_parsed = ready.len() as u64;
+            let mut rename_map: HashMap<[u8; 16], i64> = HashMap::new();
+            let touched = self.write_batch(&mut ready, &mut rename_map, &mut stats)?;
+            self.resolve_links(&touched, &[])?;
+        }
+
+        stats.notes_total = self.note_count()?;
+        stats.elapsed_ms = ms(started.elapsed());
+        Ok(stats)
+    }
+
+    /// Saves a note through the core: atomic write, then an index update for
+    /// that note only. Search reflects the new text when this returns.
+    pub fn save_note(&mut self, rel: &str, contents: &str) -> Result<SyncStats> {
+        let rel = crate::vault::sanitize_rel(rel)?;
+        if !rel.to_ascii_lowercase().ends_with(".md") {
+            return Err(Error::InvalidPath(rel));
+        }
+        self.vault.write_file(&rel, contents.as_bytes())?;
+        self.sync_paths(std::slice::from_ref(&rel))
     }
 
     fn delete_notes(&mut self, deleted: &[ExistingNote]) -> Result<()> {

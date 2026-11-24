@@ -1,0 +1,14 @@
+{
+  "vault": "bench/vaults/50k",
+  "rounds": 20,
+  "notes_available": 500,
+  "debounce_ms": 100,
+  "watch_p50_ms": 106.141875,
+  "watch_p95_ms": 114.05274999999999,
+  "external_total_p50_ms": 110.02325,
+  "external_total_p95_ms": 122.41379199999999,
+  "direct_p50_ms": 5.481375,
+  "direct_p95_ms": 15.233666999999999,
+  "search_p50_ms": 1.03475,
+  "search_p95_ms": 7.753584
+}

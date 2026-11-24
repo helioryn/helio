@@ -18,6 +18,10 @@ strategy puts before any interface work, and it passes on this machine:
 | Search p95 | < 50 ms | **17 ms** |
 | Peak RSS, warm open | < 150 MB | **60 MB** |
 
+An in-app save (write, reindex one note, searchable) takes **5.5 ms p50** at
+50k notes. An external edit lands ~110 ms after the write, of which 100 ms is
+the deliberate debounce.
+
 Full numbers, methodology and caveats: [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
 
 Built so far:
@@ -32,10 +36,14 @@ Built so far:
 - **Link graph** — resolved links, ghost nodes for missing targets, backlinks.
 - **Search** — BM25 over title/headings/body, snippets, tag filters, safe query
   building.
+- **Watcher** — debounced filesystem batches for external edits (iCloud, git,
+  another editor), with the index's own `.helio/` writes filtered out.
+- **Save path** — `Index::save_note` writes atomically and reindexes one note
+  before returning; an in-app save is searchable in ~5 ms at 50k notes.
 - **Benchmark harness** — deterministic 1k/10k/50k vault generator plus
   adversarial notes, timed stages, and the gate above.
 
-Not built yet: file watcher, Tauri shell, editor, sync/CRDT, plugins, mobile.
+Not built yet: Tauri shell, editor, sync/CRDT, plugins, mobile.
 
 ## Layout
 
@@ -83,6 +91,9 @@ cargo run --release -p helio-bench -- suite --vault bench/vaults/50k --repeat 5
 
 # The gate: exits non-zero if any threshold is missed
 cargo run --release -p helio-bench -- gate --vault bench/vaults/50k --repeat 3
+
+# Write → watcher → index → searchable, and the direct save path
+cargo run --release -p helio-bench -- edit-latency --vault bench/vaults/50k
 ```
 
 Every run reports stage timings (discover, parse, write, resolve), warm and

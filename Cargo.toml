@@ -20,6 +20,7 @@ thiserror = "2"
 walkdir = "2.5"
 clap = { version = "4", features = ["derive"] }
 libc = "0.2"
+notify = "9"
 
 # Numbers come from this build; keep optimisation settings in one place so the
 # harness and the library it measures are always compiled identically.
