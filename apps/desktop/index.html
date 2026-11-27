@@ -10,6 +10,28 @@
       ).matches
         ? "light"
         : "dark";
+      window.__startupError = "";
+      window.addEventListener("error", (event) => {
+        window.__startupError += (event.message || "error") + "\n";
+      });
+      window.addEventListener("unhandledrejection", (event) => {
+        window.__startupError += String(event.reason) + "\n";
+      });
+      window.addEventListener("DOMContentLoaded", () => {
+        setTimeout(() => {
+          const app = document.getElementById("app");
+          if (app && app.childElementCount === 0) {
+            const pre = document.createElement("pre");
+            pre.style.cssText =
+              "padding:24px;white-space:pre-wrap;color:#e0796b;font:12px/1.5 ui-monospace,monospace";
+            pre.textContent =
+              "Helio did not render.\n\n" +
+              (window.__startupError ||
+                "No error was reported; check the developer console.");
+            app.append(pre);
+          }
+        }, 2500);
+      });
     </script>
   </head>
   <body>

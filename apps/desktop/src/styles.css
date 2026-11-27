@@ -935,6 +935,38 @@ kbd {
   font-variant-numeric: tabular-nums;
 }
 
+.startup-error {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 48px;
+  max-width: 900px;
+  margin: 0 auto;
+  justify-content: center;
+}
+.startup-error h1 {
+  font-family: var(--font-text);
+  font-weight: 600;
+  margin: 0;
+}
+.startup-error pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--danger);
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 14px;
+  max-height: 50vh;
+  overflow: auto;
+}
+.startup-error .btn {
+  align-self: flex-start;
+}
+
 /* --------------------------------------------------------------- settings */
 
 .settings {

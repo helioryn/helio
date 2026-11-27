@@ -1921,4 +1921,35 @@ function toast(text: string): void {
   }, 6000);
 }
 
-void boot();
+function renderStartupError(error: unknown): void {
+  appRoot.replaceChildren();
+  const box = h("div", "startup-error");
+  box.append(h("h1", "", "Helio could not start"));
+  const detail = h(
+    "pre",
+    "",
+    error instanceof Error && error.stack ? error.stack : message(error),
+  );
+  box.append(detail);
+  const reload = h("button", "btn primary", "Reload");
+  reload.type = "button";
+  reload.addEventListener("click", () => window.location.reload());
+  box.append(reload);
+  appRoot.append(box);
+}
+
+window.addEventListener("error", (event) => {
+  if (appRoot.childElementCount === 0) {
+    renderStartupError(event.error ?? event.message);
+  }
+});
+window.addEventListener("unhandledrejection", (event) => {
+  if (appRoot.childElementCount === 0) {
+    renderStartupError(event.reason);
+  }
+});
+
+void boot().catch((error) => {
+  console.error(error);
+  renderStartupError(error);
+});
