@@ -7,6 +7,7 @@ import {
   type Link,
   type NoteContent,
   type NoteMeta,
+  type PluginsView,
   type SearchHit,
   type Stats,
   type VaultInfo,
@@ -137,9 +138,20 @@ let hits: SearchHit[] = [];
 let query = "";
 
 type PaletteMode = "open" | "new" | "folder";
+interface PaletteCommand {
+  plugin: string;
+  pluginName: string;
+  id: string;
+  title: string;
+}
+type PaletteRow =
+  | { kind: "note"; meta: NoteMeta }
+  | { kind: "command"; command: PaletteCommand };
+
 let paletteMode: PaletteMode = "open";
-let paletteItems: NoteMeta[] = [];
+let paletteRows: PaletteRow[] = [];
 let paletteIndex = 0;
+let pluginsView: PluginsView | null = null;
 /// Folder the palette's "new note" or "new folder" will land in.
 let paletteFolder: string | null = null;
 
@@ -306,6 +318,7 @@ async function enterVault(next: VaultInfo): Promise<void> {
   renderList();
   renderStats(next.stats, next.open_ms, next.parsed, next.stats_partial);
   if (next.stats_partial) void refreshStats();
+  void refreshPlugins();
 }
 
 function lastKey(): string {
@@ -1018,6 +1031,207 @@ async function followWikiLink(rawTarget: string): Promise<void> {
   }
 }
 
+/* ---------------------------------------------------------------- plugins */
+
+function enabledCommands(): PaletteCommand[] {
+  if (!pluginsView) return [];
+  const commands: PaletteCommand[] = [];
+  for (const plugin of pluginsView.plugins) {
+    if (plugin.state !== "enabled") continue;
+    for (const command of plugin.commands) {
+      commands.push({
+        plugin: plugin.id,
+        pluginName: plugin.name,
+        id: command.id,
+        title: command.title,
+      });
+    }
+  }
+  return commands;
+}
+
+async function refreshPlugins(): Promise<void> {
+  try {
+    pluginsView = await api.plugins();
+  } catch {
+    pluginsView = null;
+  }
+  await refreshPluginStyles();
+  if (shell && !shell.settings.hidden) renderSettings();
+}
+
+async function refreshPluginStyles(): Promise<void> {
+  try {
+    const css = await api.pluginStyles();
+    let tag = document.getElementById("plugin-styles") as HTMLStyleElement | null;
+    if (!tag) {
+      tag = document.createElement("style");
+      tag.id = "plugin-styles";
+      document.head.append(tag);
+    }
+    tag.textContent = css;
+  } catch {
+    // Styles are decorative; a failure must not break the editor.
+  }
+}
+
+async function runPluginCommand(command: PaletteCommand): Promise<void> {
+  closePalette();
+  try {
+    const result = await api.runPluginCommand(command.plugin, command.id);
+    registerNote({ path: result.path, title: result.title }, true);
+    await openNote(result.path);
+    if (result.created) toast(`Created ${result.path}`);
+    void refreshStats();
+  } catch (error) {
+    toast(`Could not run ${command.title}: ${message(error)}`);
+  }
+}
+
+async function grantPlugin(id: string): Promise<void> {
+  try {
+    pluginsView = await api.grantPlugin(id);
+    await refreshPluginStyles();
+    if (shell && !shell.settings.hidden) renderSettings();
+    toast("Plugin granted for this compendium.");
+  } catch (error) {
+    toast(`Could not grant: ${message(error)}`);
+  }
+}
+
+async function revokePlugin(id: string): Promise<void> {
+  try {
+    pluginsView = await api.revokePlugin(id);
+    await refreshPluginStyles();
+    if (shell && !shell.settings.hidden) renderSettings();
+    toast("Plugin revoked.");
+  } catch (error) {
+    toast(`Could not revoke: ${message(error)}`);
+  }
+}
+
+async function installExample(): Promise<void> {
+  try {
+    pluginsView = await api.installExamplePlugin();
+    await refreshPluginStyles();
+    if (shell && !shell.settings.hidden) renderSettings();
+    toast("Example plugin installed; review its capabilities before granting.");
+  } catch (error) {
+    toast(`Could not install the example: ${message(error)}`);
+  }
+}
+
+function pluginCard(plugin: PluginsView["plugins"][number]): HTMLElement {
+  const card = h("div", "plugin-card");
+  const head = h("div", "plugin-head");
+  head.append(
+    h("span", "plugin-name", plugin.name),
+    h("span", "plugin-version", plugin.version),
+  );
+  const labels: Record<string, string> = {
+    enabled: "Enabled",
+    consent: "Needs permission",
+    disabled: "Not granted",
+    invalid: "Invalid",
+  };
+  head.append(
+    h("span", `plugin-state ${plugin.state}`, labels[plugin.state] ?? plugin.state),
+  );
+  card.append(head);
+  if (plugin.description) card.append(h("p", "plugin-desc", plugin.description));
+  card.append(
+    h(
+      "div",
+      "plugin-caps",
+      plugin.capabilities.length > 0
+        ? plugin.capabilities.join(" · ")
+        : "no capabilities",
+    ),
+  );
+  if (plugin.state === "invalid") {
+    card.append(h("p", "plugin-error", plugin.error ?? "Invalid manifest"));
+    return card;
+  }
+  const actions = h("div", "plugin-actions");
+  if (plugin.state === "enabled") {
+    const revoke = h("button", "settings-btn", "Revoke");
+    revoke.type = "button";
+    revoke.addEventListener("click", () => void revokePlugin(plugin.id));
+    actions.append(revoke);
+  } else {
+    const grant = h("button", "settings-btn", "Grant");
+    grant.type = "button";
+    grant.addEventListener("click", () => void grantPlugin(plugin.id));
+    actions.append(
+      grant,
+      h("span", "settings-hint", "Allows the capabilities above."),
+    );
+  }
+  card.append(actions);
+  return card;
+}
+
+function renderPluginCards(parent: HTMLElement): void {
+  if (!pluginsView) {
+    parent.append(h("p", "settings-section-hint", "Loading plugins…"));
+    return;
+  }
+  if (pluginsView.plugins.length === 0) {
+    parent.append(
+      h(
+        "p",
+        "settings-section-hint",
+        "Plugins live in .helio/plugins and stay inert until their capabilities are granted for this compendium.",
+      ),
+    );
+  }
+  for (const plugin of pluginsView.plugins) parent.append(pluginCard(plugin));
+
+  const exampleId = "com.helio.daily-note";
+  if (!pluginsView.plugins.some((plugin) => plugin.id === exampleId)) {
+    const example = h("div", "plugin-card");
+    const head = h("div", "plugin-head");
+    head.append(
+      h("span", "plugin-name", "Example: daily note"),
+      h("span", "plugin-version", "1.0.0"),
+    );
+    example.append(head);
+    example.append(
+      h(
+        "p",
+        "plugin-desc",
+        "A declarative command that opens today's journal note from a template. Installing grants nothing.",
+      ),
+    );
+    const install = h("button", "settings-btn", "Install example");
+    install.type = "button";
+    install.addEventListener("click", () => void installExample());
+    const actions = h("div", "plugin-actions");
+    actions.append(install);
+    example.append(actions);
+    parent.append(example);
+  }
+
+  if (pluginsView.audit.length > 0) {
+    const audit = h("div", "plugin-audit");
+    audit.append(h("div", "plugin-audit-title", "Recent plugin activity"));
+    for (const entry of pluginsView.audit.slice(-8).reverse()) {
+      const when = new Date(entry.ts).toLocaleTimeString([], {
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+      audit.append(
+        h(
+          "div",
+          "",
+          `${when} · ${entry.plugin} · ${entry.action} ${entry.capability} · ${entry.detail}`,
+        ),
+      );
+    }
+    parent.append(audit);
+  }
+}
+
 /* --------------------------------------------------------------- settings */
 
 function openSettings(): void {
@@ -1244,6 +1458,9 @@ function renderSettings(): void {
     void pickVault();
   });
   row(compendium, "Switch", openAnother);
+
+  const pluginsSection = section("Plugins");
+  renderPluginCards(pluginsSection);
 
   const about = section("About");
   const aboutBox = h("div", "settings-about");
@@ -1514,7 +1731,7 @@ function renderPalette(): void {
   const needle = shell.paletteInput.value.trim().toLowerCase();
 
   if (paletteMode === "new" || paletteMode === "folder") {
-    paletteItems = [];
+    paletteRows = [];
     const isNote = paletteMode === "new";
     const typed = shell.paletteInput.value.trim();
     const row = h("button", "palette-item active");
@@ -1532,24 +1749,42 @@ function renderPalette(): void {
     return;
   }
 
-  paletteItems = filteredNotes(needle);
-  if (paletteItems.length === 0) {
-    shell.paletteList.replaceChildren(
-      h("div", "rail-empty", "No notes match."),
+  const commands = enabledCommands().filter((command) => {
+    if (!needle) return true;
+    return (
+      command.title.toLowerCase().includes(needle) ||
+      command.pluginName.toLowerCase().includes(needle)
     );
+  });
+  const noteMatches = filteredNotes(needle);
+  paletteRows = [
+    ...commands.map((command) => ({ kind: "command" as const, command })),
+    ...noteMatches.map((meta) => ({ kind: "note" as const, meta })),
+  ];
+  if (paletteRows.length === 0) {
+    shell.paletteList.replaceChildren(h("div", "rail-empty", "Nothing matches."));
     return;
   }
-  if (paletteIndex >= paletteItems.length) paletteIndex = 0;
-  const rows = paletteItems.map((meta, index) => {
+  if (paletteIndex >= paletteRows.length) paletteIndex = 0;
+  const rows = paletteRows.map((entry, index) => {
     const row = h("button", "palette-item" + (index === paletteIndex ? " active" : ""));
     row.type = "button";
-    row.append(h("span", "title", meta.title));
-    const folder = folderOf(meta.path);
-    if (folder) row.append(h("span", "path", folder));
-    row.addEventListener("click", () => {
-      closePalette();
-      void openNote(meta.path);
-    });
+    if (entry.kind === "command") {
+      row.append(
+        h("span", "title", entry.command.title),
+        h("span", "path", entry.command.pluginName),
+        h("span", "hint", "run"),
+      );
+      row.addEventListener("click", () => void runPluginCommand(entry.command));
+    } else {
+      row.append(h("span", "title", entry.meta.title));
+      const folder = folderOf(entry.meta.path);
+      if (folder) row.append(h("span", "path", folder));
+      row.addEventListener("click", () => {
+        closePalette();
+        void openNote(entry.meta.path);
+      });
+    }
     return row;
   });
   shell.paletteList.replaceChildren(...rows);
@@ -1569,9 +1804,9 @@ function onPaletteKey(event: KeyboardEvent): void {
   }
   if (paletteMode === "open" && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
     event.preventDefault();
-    if (paletteItems.length === 0) return;
+    if (paletteRows.length === 0) return;
     const delta = event.key === "ArrowDown" ? 1 : -1;
-    paletteIndex = (paletteIndex + delta + paletteItems.length) % paletteItems.length;
+    paletteIndex = (paletteIndex + delta + paletteRows.length) % paletteRows.length;
     renderPalette();
     const active = shell.paletteList.querySelector<HTMLElement>(".palette-item.active");
     active?.scrollIntoView({ block: "nearest" });
@@ -1620,10 +1855,11 @@ async function submitPalette(): Promise<void> {
     return;
   }
 
-  const chosen = paletteItems[paletteIndex];
+  const chosen = paletteRows[paletteIndex];
   if (!chosen) return;
   closePalette();
-  await openNote(chosen.path);
+  if (chosen.kind === "command") await runPluginCommand(chosen.command);
+  else await openNote(chosen.meta.path);
 }
 
 /* ------------------------------------------------------------- shortcuts */

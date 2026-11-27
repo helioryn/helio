@@ -63,12 +63,17 @@ The desktop shell (`apps/desktop`) is a Tauri 2 window over the same core:
 - **Settings** (⌘,): theme, editor font/size/measure, autosave delay, spellcheck,
   line numbers, default new-note folder, restore-last-note, index rebuild with
   progress, and an About section. Preferences stay on this machine.
+- **Plugins, declarative tier**: a manifest declares capabilities, commands and
+  a stylesheet. A plugin is inert until its capabilities are granted for the
+  compendium; adding a capability forces re-consent; every write is checked
+  against `vault.write:<glob>` and lands in an audit log. Install the example
+  from Settings → Plugins, then run its command from quick open.
 
 Clicking a wiki link opens the note; if it does not exist yet, Helio creates it
 at the path the link names. Attachments are recognised but not previewed.
 
-Not built yet: moving existing notes between folders, graph view, tabs, rename,
-sync/CRDT, plugins, mobile.
+Not built yet: moving existing notes between folders, tabs, rename, sync/CRDT,
+the WASM and JS plugin tiers, capture/import/export, mobile.
 
 ## Layout
 
@@ -180,6 +185,41 @@ seed 42 produces byte-identical vaults today and in the future.
   20 MB note that is 20 MB per hit. Notes above 16 KB return a stored preview
   instead. This is the one deliberate quality trade-off in search today; see
   `docs/BENCHMARKS.md`.
+
+## Plugins
+
+A plugin is a directory in `.helio/plugins/<id>/` with a `plugin.json`:
+
+```json
+{
+  "id": "com.example.daily-note",
+  "name": "Daily note",
+  "version": "1.0.0",
+  "api": 1,
+  "tier": "declarative",
+  "capabilities": ["commands", "vault.write:Journal/*", "ui.style"],
+  "commands": [{
+    "id": "today",
+    "title": "Daily note: open today",
+    "folder": "Journal",
+    "filename": "{{date}}",
+    "template": "# {{date}}\n\n## Notes\n\n"
+  }],
+  "style": "plugin.css"
+}
+```
+
+Templates expand `{{title}}`, `{{date}}`, `{{time}}` and `{{datetime}}`. The
+declarative tier creates a note from a template and can add CSS; it runs no
+code. That covers the workflows people install plugins for (daily notes,
+templates) and works on every platform unchanged.
+
+The model matters more than the tier: grants are per compendium and stored in
+`.helio/plugins/grants.json`; a plugin whose manifest adds a capability becomes
+"needs permission" and cannot run until granted again. Writes are matched
+against the granted glob, and creates and denials are appended to
+`.helio/plugins/audit.log`. WASM and JS tiers will use the same grants and
+audit path.
 
 ## Licensing
 

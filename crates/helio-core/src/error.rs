@@ -22,6 +22,9 @@ pub enum Error {
 
     #[error("invalid vault path: {0}")]
     InvalidPath(String),
+
+    #[error("plugin error: {0}")]
+    Plugin(String),
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;

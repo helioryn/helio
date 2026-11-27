@@ -8,6 +8,7 @@ pub mod error;
 pub mod graph;
 pub mod index;
 pub mod parse;
+pub mod plugins;
 pub mod search;
 pub mod vault;
 pub mod watch;

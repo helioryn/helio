@@ -6,6 +6,7 @@
 //! the blocking pool so the webview never waits on the async runtime's threads.
 
 use helio_core::index::Outgoing;
+use helio_core::plugins::{self, PluginHost, PluginState};
 use helio_core::search::SearchQuery;
 use helio_core::{
     Index, IndexOptions, LinkKind, NoteRow, Stage, Vault, VaultWatcher, WatchOptions,
@@ -116,6 +117,50 @@ struct GraphDto {
 }
 
 #[derive(Serialize, Clone)]
+struct PluginCommandDto {
+    id: String,
+    title: String,
+}
+
+#[derive(Serialize, Clone)]
+struct PluginDto {
+    id: String,
+    name: String,
+    version: String,
+    description: String,
+    /// "enabled" | "consent" | "disabled" | "invalid"
+    state: String,
+    capabilities: Vec<String>,
+    missing: Vec<String>,
+    commands: Vec<PluginCommandDto>,
+    has_style: bool,
+    error: Option<String>,
+}
+
+#[derive(Serialize, Clone)]
+struct AuditDto {
+    ts: i64,
+    plugin: String,
+    capability: String,
+    action: String,
+    detail: String,
+}
+
+#[derive(Serialize, Clone)]
+struct PluginsView {
+    plugins: Vec<PluginDto>,
+    audit: Vec<AuditDto>,
+    errors: Vec<String>,
+}
+
+#[derive(Serialize, Clone)]
+struct PluginRunDto {
+    path: String,
+    title: String,
+    created: bool,
+}
+
+#[derive(Serialize, Clone)]
 struct SyncOutcome {
     parsed: u64,
     updates: Vec<NoteMeta>,
@@ -127,6 +172,54 @@ struct ProgressDto {
     stage: String,
     done: usize,
     total: usize,
+}
+
+fn plugins_view(host: &PluginHost) -> PluginsView {
+    PluginsView {
+        errors: host.load_errors().to_vec(),
+        audit: host
+            .recent_audit(50)
+            .into_iter()
+            .map(|entry| AuditDto {
+                ts: entry.ts,
+                plugin: entry.plugin,
+                capability: entry.capability,
+                action: entry.action,
+                detail: entry.detail,
+            })
+            .collect(),
+        plugins: host
+            .plugins()
+            .iter()
+            .map(|plugin| {
+                let (state, missing, error) = match &plugin.state {
+                    PluginState::Enabled => ("enabled", Vec::new(), None),
+                    PluginState::Disabled => ("disabled", plugin.capabilities.clone(), None),
+                    PluginState::NeedsConsent(missing) => ("consent", missing.clone(), None),
+                    PluginState::Invalid(message) => ("invalid", Vec::new(), Some(message.clone())),
+                };
+                PluginDto {
+                    id: plugin.id.clone(),
+                    name: plugin.name.clone(),
+                    version: plugin.version.clone(),
+                    description: plugin.description.clone(),
+                    state: state.to_string(),
+                    capabilities: plugin.capabilities.clone(),
+                    missing,
+                    commands: plugin
+                        .commands
+                        .iter()
+                        .map(|command| PluginCommandDto {
+                            id: command.id.clone(),
+                            title: command.title.clone(),
+                        })
+                        .collect(),
+                    has_style: plugin.style_file.is_some(),
+                    error,
+                }
+            })
+            .collect(),
+    }
 }
 
 fn to_meta(row: &NoteRow) -> NoteMeta {
@@ -283,6 +376,100 @@ async fn open_vault(
 
     save_last_compendium(&app, &root);
     Ok(info)
+}
+
+/* -------------------------------------------------------------- plugins */
+
+#[tauri::command]
+async fn plugins(state: State<'_, AppState>) -> Result<PluginsView, String> {
+    let session = state.session.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let guard = session.lock().map_err(|_| "compendium lock poisoned")?;
+        let s = guard.as_ref().ok_or("no compendium is open")?;
+        let host = PluginHost::load(s.vault.root()).map_err(|e| e.to_string())?;
+        Ok::<_, String>(plugins_view(&host))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn grant_plugin(id: String, state: State<'_, AppState>) -> Result<PluginsView, String> {
+    let session = state.session.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let guard = session.lock().map_err(|_| "compendium lock poisoned")?;
+        let s = guard.as_ref().ok_or("no compendium is open")?;
+        let mut host = PluginHost::load(s.vault.root()).map_err(|e| e.to_string())?;
+        host.grant(&id).map_err(|e| e.to_string())?;
+        Ok::<_, String>(plugins_view(&host))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn revoke_plugin(id: String, state: State<'_, AppState>) -> Result<PluginsView, String> {
+    let session = state.session.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let guard = session.lock().map_err(|_| "compendium lock poisoned")?;
+        let s = guard.as_ref().ok_or("no compendium is open")?;
+        let mut host = PluginHost::load(s.vault.root()).map_err(|e| e.to_string())?;
+        host.revoke(&id).map_err(|e| e.to_string())?;
+        Ok::<_, String>(plugins_view(&host))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn install_example_plugin(state: State<'_, AppState>) -> Result<PluginsView, String> {
+    let session = state.session.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let guard = session.lock().map_err(|_| "compendium lock poisoned")?;
+        let s = guard.as_ref().ok_or("no compendium is open")?;
+        plugins::install_example(s.vault.root()).map_err(|e| e.to_string())?;
+        let host = PluginHost::load(s.vault.root()).map_err(|e| e.to_string())?;
+        Ok::<_, String>(plugins_view(&host))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn run_plugin_command(
+    plugin: String,
+    command: String,
+    state: State<'_, AppState>,
+) -> Result<PluginRunDto, String> {
+    let session = state.session.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut guard = session.lock().map_err(|_| "compendium lock poisoned")?;
+        let s = guard.as_mut().ok_or("no compendium is open")?;
+        let mut host = PluginHost::load(s.vault.root()).map_err(|e| e.to_string())?;
+        let outcome = host
+            .run(&mut s.index, &plugin, &command)
+            .map_err(|e| e.to_string())?;
+        Ok::<_, String>(PluginRunDto {
+            path: outcome.path,
+            title: outcome.title,
+            created: outcome.created,
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn plugin_styles(state: State<'_, AppState>) -> Result<String, String> {
+    let session = state.session.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let guard = session.lock().map_err(|_| "compendium lock poisoned")?;
+        let s = guard.as_ref().ok_or("no compendium is open")?;
+        let host = PluginHost::load(s.vault.root()).map_err(|e| e.to_string())?;
+        Ok::<_, String>(host.styles())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Deletes and rebuilds the index for the open compendium. The index is
@@ -734,6 +921,12 @@ pub fn run() {
             backlinks,
             outgoing,
             graph,
+            plugins,
+            grant_plugin,
+            revoke_plugin,
+            install_example_plugin,
+            run_plugin_command,
+            plugin_styles,
             sync_external,
             vault_stats,
         ])

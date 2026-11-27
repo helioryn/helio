@@ -74,6 +74,44 @@ export interface GraphData {
   truncated: boolean;
 }
 
+export interface PluginCommand {
+  id: string;
+  title: string;
+}
+
+export interface PluginInfo {
+  id: string;
+  name: string;
+  version: string;
+  description: string;
+  state: "enabled" | "consent" | "disabled" | "invalid";
+  capabilities: string[];
+  missing: string[];
+  commands: PluginCommand[];
+  has_style: boolean;
+  error: string | null;
+}
+
+export interface AuditEntry {
+  ts: number;
+  plugin: string;
+  capability: string;
+  action: string;
+  detail: string;
+}
+
+export interface PluginsView {
+  plugins: PluginInfo[];
+  audit: AuditEntry[];
+  errors: string[];
+}
+
+export interface PluginRun {
+  path: string;
+  title: string;
+  created: boolean;
+}
+
 export interface SyncOutcome {
   parsed: number;
   updates: NoteMeta[];
@@ -107,6 +145,13 @@ export const api = {
   outgoing: (path: string) => invoke<Link[]>("outgoing", { path }),
   graph: (focus: string | null, whole: boolean) =>
     invoke<GraphData>("graph", { focus, whole }),
+  plugins: () => invoke<PluginsView>("plugins"),
+  grantPlugin: (id: string) => invoke<PluginsView>("grant_plugin", { id }),
+  revokePlugin: (id: string) => invoke<PluginsView>("revoke_plugin", { id }),
+  installExamplePlugin: () => invoke<PluginsView>("install_example_plugin"),
+  runPluginCommand: (plugin: string, command: string) =>
+    invoke<PluginRun>("run_plugin_command", { plugin, command }),
+  pluginStyles: () => invoke<string>("plugin_styles"),
   syncExternal: (paths: string[]) => invoke<SyncOutcome>("sync_external", { paths }),
   vaultStats: () => invoke<Stats>("vault_stats"),
   onIndexProgress: (cb: (p: IndexProgress) => void): Promise<UnlistenFn> =>
