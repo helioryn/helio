@@ -128,6 +128,7 @@ struct PluginDto {
     name: String,
     version: String,
     description: String,
+    tier: String,
     /// "enabled" | "consent" | "disabled" | "invalid"
     state: String,
     capabilities: Vec<String>,
@@ -203,6 +204,7 @@ fn plugins_view(host: &PluginHost) -> PluginsView {
                     name: plugin.name.clone(),
                     version: plugin.version.clone(),
                     description: plugin.description.clone(),
+                    tier: plugin.tier.clone(),
                     state: state.to_string(),
                     capabilities: plugin.capabilities.clone(),
                     missing,

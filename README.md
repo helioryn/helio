@@ -63,17 +63,18 @@ The desktop shell (`apps/desktop`) is a Tauri 2 window over the same core:
 - **Settings** (⌘,): theme, editor font/size/measure, autosave delay, spellcheck,
   line numbers, default new-note folder, restore-last-note, index rebuild with
   progress, and an About section. Preferences stay on this machine.
-- **Plugins, declarative tier**: a manifest declares capabilities, commands and
-  a stylesheet. A plugin is inert until its capabilities are granted for the
-  compendium; adding a capability forces re-consent; every write is checked
-  against `vault.write:<glob>` and lands in an audit log. Install the example
-  from Settings → Plugins, then run its command from quick open.
+- **Plugins, two tiers**: declarative (commands, templates, CSS) and WASM
+  (a sandboxed module with no WASI, a 64 MiB memory ceiling and a fuel budget).
+  A plugin is inert until its capabilities are granted for the compendium;
+  adding a capability forces re-consent; every read and write is checked
+  against the granted capabilities and lands in an audit log. Install the
+  example from Settings → Plugins, then run its command from quick open.
 
 Clicking a wiki link opens the note; if it does not exist yet, Helio creates it
 at the path the link names. Attachments are recognised but not previewed.
 
 Not built yet: moving existing notes between folders, tabs, rename, sync/CRDT,
-the WASM and JS plugin tiers, capture/import/export, mobile.
+the JS plugin tier, capture/import/export, mobile.
 
 ## Layout
 
@@ -214,12 +215,28 @@ declarative tier creates a note from a template and can add CSS; it runs no
 code. That covers the workflows people install plugins for (daily notes,
 templates) and works on every platform unchanged.
 
+A WASM plugin is a `plugin.wasm` with `"tier": "wasm"`. It runs in wasmtime
+with **no WASI**: there is no filesystem or socket to grant, only three host
+imports, each checked on every call:
+
+```wat
+(import "helio" "log"        (func (param i32 i32)))
+(import "helio" "read_note"  (func (param i32 i32 i32 i32) (result i32)))
+(import "helio" "write_note" (func (param i32 i32 i32 i32) (result i32)))
+```
+
+The module must export `memory`, `alloc(len) -> ptr` and
+`run(cmd_ptr, cmd_len) -> i32`. `read_note` requires `vault.read`; `write_note`
+requires a matching `vault.write` glob. Stores are capped at 64 MiB of memory
+and 30 million fuel units, so an infinite loop traps instead of hanging the
+app. Writes go through a separate SQLite connection and are reconciled into the
+session immediately after the call.
+
 The model matters more than the tier: grants are per compendium and stored in
 `.helio/plugins/grants.json`; a plugin whose manifest adds a capability becomes
-"needs permission" and cannot run until granted again. Writes are matched
-against the granted glob, and creates and denials are appended to
-`.helio/plugins/audit.log`. WASM and JS tiers will use the same grants and
-audit path.
+"needs permission" and cannot run until granted again. Reads, writes and
+denials are appended to `.helio/plugins/audit.log`. The JS tier will use the
+same grants and audit path.
 
 ## Licensing
 

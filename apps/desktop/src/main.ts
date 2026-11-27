@@ -1127,6 +1127,7 @@ function pluginCard(plugin: PluginsView["plugins"][number]): HTMLElement {
   head.append(
     h("span", "plugin-name", plugin.name),
     h("span", "plugin-version", plugin.version),
+    h("span", "plugin-tier", plugin.tier),
   );
   const labels: Record<string, string> = {
     enabled: "Enabled",

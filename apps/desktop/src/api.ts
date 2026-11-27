@@ -84,6 +84,7 @@ export interface PluginInfo {
   name: string;
   version: string;
   description: string;
+  tier: string;
   state: "enabled" | "consent" | "disabled" | "invalid";
   capabilities: string[];
   missing: string[];

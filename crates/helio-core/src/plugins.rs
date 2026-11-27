@@ -20,6 +20,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
+use wasmtime::{Caller, Config, Engine, Linker, Module, Store, StoreLimits, StoreLimitsBuilder};
 
 pub const PLUGINS_DIR: &str = ".helio/plugins";
 pub const API_VERSION: u32 = 1;
@@ -29,11 +30,14 @@ pub struct CommandSpec {
     pub id: String,
     pub title: String,
     /// Body template; supports `{{title}}`, `{{date}}`, `{{time}}`, `{{datetime}}`.
+    /// Required for declarative plugins, unused by WASM ones.
+    #[serde(default)]
     pub template: String,
     /// Folder for the created note. `None` or empty means the compendium root.
     #[serde(default)]
     pub folder: Option<String>,
-    /// Filename template, without `.md`.
+    /// Filename template, without `.md`. Required for declarative plugins.
+    #[serde(default)]
     pub filename: String,
 }
 
@@ -47,6 +51,9 @@ pub struct Manifest {
     pub api: u32,
     #[serde(default = "declarative")]
     pub tier: String,
+    /// WASM entry module, relative to the plugin directory.
+    #[serde(default)]
+    pub entry: Option<String>,
     #[serde(default)]
     pub capabilities: Vec<String>,
     #[serde(default)]
@@ -80,6 +87,8 @@ pub struct Plugin {
     pub description: String,
     pub capabilities: Vec<String>,
     pub commands: Vec<CommandSpec>,
+    pub tier: String,
+    pub entry: Option<PathBuf>,
     pub dir: PathBuf,
     pub style_file: Option<PathBuf>,
     pub state: PluginState,
@@ -122,6 +131,7 @@ struct Grant {
 }
 
 pub struct PluginHost {
+    root: PathBuf,
     plugins_dir: PathBuf,
     plugins: Vec<Plugin>,
     grants: GrantsFile,
@@ -157,7 +167,7 @@ impl PluginHost {
                 }
                 let fallback_id = entry.file_name().to_string_lossy().into_owned();
                 match load_one(&dir, &manifest_path) {
-                    Ok((manifest, style_file)) => {
+                    Ok((manifest, style_file, entry)) => {
                         let granted = grants
                             .plugins
                             .get(&manifest.id)
@@ -171,6 +181,8 @@ impl PluginHost {
                             description: manifest.description,
                             capabilities: manifest.capabilities,
                             commands: manifest.commands,
+                            tier: manifest.tier,
+                            entry,
                             dir,
                             style_file,
                             state,
@@ -184,6 +196,8 @@ impl PluginHost {
                         description: String::new(),
                         capabilities: Vec::new(),
                         commands: Vec::new(),
+                        tier: "—".to_string(),
+                        entry: None,
                         dir,
                         style_file: None,
                         state: PluginState::Invalid(message),
@@ -201,6 +215,7 @@ impl PluginHost {
         });
 
         Ok(Self {
+            root: root.to_path_buf(),
             plugins_dir,
             plugins,
             grants,
@@ -298,8 +313,8 @@ impl PluginHost {
         out
     }
 
-    /// Runs a declarative command. The write is checked against the plugin's
-    /// granted `vault.write` globs before anything touches the disk.
+    /// Runs a command from either tier. State and the `commands` capability are
+    /// checked once here; the tier decides how the command executes.
     pub fn run(
         &mut self,
         index: &mut Index,
@@ -324,10 +339,27 @@ impl PluginHost {
         if !plugin.capabilities.iter().any(|cap| cap == "commands") {
             return Err(Error::Plugin("plugin did not declare 'commands'".into()));
         }
+        if plugin.command(command_id).is_none() {
+            return Err(Error::Plugin(format!(
+                "no command {command_id} in {plugin_id}"
+            )));
+        }
+        match plugin.tier.as_str() {
+            "wasm" => self.run_wasm(index, &plugin, command_id),
+            _ => self.run_declarative(index, &plugin, command_id),
+        }
+    }
+
+    fn run_declarative(
+        &mut self,
+        index: &mut Index,
+        plugin: &Plugin,
+        command_id: &str,
+    ) -> Result<RunOutcome> {
         let command = plugin
             .command(command_id)
             .cloned()
-            .ok_or_else(|| Error::Plugin(format!("no command {command_id} in {plugin_id}")))?;
+            .ok_or_else(|| Error::Plugin(format!("no command {command_id}")))?;
 
         let now = Local::now();
         let date = now.format("%Y-%m-%d").to_string();
@@ -353,7 +385,7 @@ impl PluginHost {
 
         if !allowed_write(&plugin.granted, &rel) {
             self.audit(
-                plugin_id,
+                &plugin.id,
                 "vault.write",
                 "denied",
                 &format!("{rel} is outside the granted globs"),
@@ -366,7 +398,7 @@ impl PluginHost {
         let body = expand(&command.template, &title, &date, &time, &datetime);
 
         if let Some(row) = index.note_by_path(&rel)? {
-            self.audit(plugin_id, "vault.read", "open", &row.path);
+            self.audit(&plugin.id, "vault.read", "open", &row.path);
             return Ok(RunOutcome {
                 path: row.path,
                 title: row.title,
@@ -375,11 +407,109 @@ impl PluginHost {
         }
 
         index.save_note(&rel, &body)?;
-        self.audit(plugin_id, "vault.write", "create", &rel);
+        self.audit(&plugin.id, "vault.write", "create", &rel);
         Ok(RunOutcome {
             path: rel,
             title,
             created: true,
+        })
+    }
+
+    /// Instantiates the module in a fresh store: no WASI, no filesystem, no
+    /// network, a 64 MiB memory ceiling and a fuel budget. The only way out is
+    /// the three host functions, each of which checks a capability.
+    fn run_wasm(
+        &mut self,
+        index: &mut Index,
+        plugin: &Plugin,
+        command_id: &str,
+    ) -> Result<RunOutcome> {
+        let entry = plugin
+            .entry
+            .as_ref()
+            .ok_or_else(|| Error::Plugin("plugin has no WASM entry".into()))?;
+        let mut config = Config::new();
+        config.consume_fuel(true);
+        let engine = Engine::new(&config).map_err(wasm_error)?;
+        let module = Module::from_file(&engine, entry).map_err(wasm_error)?;
+        let mut linker = Linker::new(&engine);
+        register_host_functions(&mut linker)?;
+
+        // A separate connection keeps the host state 'static and isolates the
+        // plugin's writes from the session connection while it runs.
+        let local = Index::open(&self.root, crate::IndexOptions::default())
+            .map_err(|e| Error::Plugin(format!("opening index for wasm: {e}")))?;
+
+        let (code, last_write, audits) = {
+            let mut store = Store::new(
+                &engine,
+                WasmHost {
+                    index: local,
+                    plugin_id: plugin.id.clone(),
+                    capabilities: plugin.granted.clone(),
+                    audit: Vec::new(),
+                    last_write: None,
+                    limiter: StoreLimitsBuilder::new()
+                        .memory_size(64 * 1024 * 1024)
+                        .build(),
+                },
+            );
+            store.limiter(|state| &mut state.limiter);
+            store.set_fuel(30_000_000).map_err(wasm_error)?;
+            let instance = linker
+                .instantiate(&mut store, &module)
+                .map_err(wasm_error)?;
+            let memory = instance
+                .get_memory(&mut store, "memory")
+                .ok_or_else(|| Error::Plugin("wasm plugin must export memory".into()))?;
+            let alloc = instance
+                .get_typed_func::<i32, i32>(&mut store, "alloc")
+                .map_err(|_| Error::Plugin("wasm plugin must export alloc(len) -> ptr".into()))?;
+            let ptr = alloc
+                .call(&mut store, command_id.len() as i32)
+                .map_err(wasm_error)?;
+            if ptr < 0 {
+                return Err(Error::Plugin("alloc returned a negative pointer".into()));
+            }
+            memory
+                .write(&mut store, ptr as usize, command_id.as_bytes())
+                .map_err(wasm_error)?;
+            let run = instance
+                .get_typed_func::<(i32, i32), i32>(&mut store, "run")
+                .map_err(|_| {
+                    Error::Plugin("wasm plugin must export run(ptr, len) -> i32".into())
+                })?;
+            let code = run
+                .call(&mut store, (ptr, command_id.len() as i32))
+                .map_err(wasm_error)?;
+            let data = store.data_mut();
+            (
+                code,
+                data.last_write.take(),
+                std::mem::take(&mut data.audit),
+            )
+        };
+
+        for entry in audits {
+            self.append_audit(entry);
+        }
+        if code != 0 {
+            return Err(Error::Plugin(format!(
+                "wasm command exited with code {code}"
+            )));
+        }
+        let (path, created) =
+            last_write.ok_or_else(|| Error::Plugin("wasm command did not write a note".into()))?;
+        // Bring the session's connection up to date for the note just written.
+        index.sync_paths(std::slice::from_ref(&path))?;
+        let title = index
+            .note_by_path(&path)?
+            .map(|row| row.title)
+            .unwrap_or_else(|| path.clone());
+        Ok(RunOutcome {
+            path,
+            title,
+            created,
         })
     }
 
@@ -399,13 +529,10 @@ impl PluginHost {
     }
 
     fn audit(&self, plugin: &str, capability: &str, action: &str, detail: &str) {
-        let entry = AuditEntry {
-            ts: now_ms(),
-            plugin: plugin.to_string(),
-            capability: capability.to_string(),
-            action: action.to_string(),
-            detail: detail.to_string(),
-        };
+        self.append_audit(audit_entry(plugin, capability, action, detail));
+    }
+
+    fn append_audit(&self, entry: AuditEntry) {
         let dir = self.plugins_dir.clone();
         let _ = fs::create_dir_all(&dir);
         let path = dir.join("audit.log");
@@ -422,6 +549,169 @@ impl PluginHost {
             }
         }
     }
+}
+
+fn audit_entry(plugin: &str, capability: &str, action: &str, detail: &str) -> AuditEntry {
+    AuditEntry {
+        ts: now_ms(),
+        plugin: plugin.to_string(),
+        capability: capability.to_string(),
+        action: action.to_string(),
+        detail: detail.to_string(),
+    }
+}
+
+/// State shared with the WASM host functions during one command.
+struct WasmHost {
+    index: Index,
+    plugin_id: String,
+    capabilities: Vec<String>,
+    audit: Vec<AuditEntry>,
+    last_write: Option<(String, bool)>,
+    limiter: StoreLimits,
+}
+
+fn wasm_error(error: impl std::fmt::Display) -> Error {
+    Error::Plugin(format!("wasm: {error}"))
+}
+
+fn guest_string(caller: &mut Caller<'_, WasmHost>, ptr: i32, len: i32) -> Option<String> {
+    if ptr < 0 || !(0..=4 * 1024 * 1024).contains(&len) {
+        return None;
+    }
+    let memory = caller.get_export("memory")?.into_memory()?;
+    let mut bytes = vec![0u8; len as usize];
+    memory.read(&*caller, ptr as usize, &mut bytes).ok()?;
+    Some(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// The only imports a WASM plugin can see. There is no WASI, so there is no
+/// filesystem or socket access to grant in the first place.
+fn register_host_functions(linker: &mut Linker<WasmHost>) -> Result<()> {
+    linker
+        .func_wrap(
+            "helio",
+            "log",
+            |mut caller: Caller<'_, WasmHost>, ptr: i32, len: i32| {
+                if let Some(text) = guest_string(&mut caller, ptr, len) {
+                    eprintln!("[plugin {}] {text}", caller.data().plugin_id);
+                }
+            },
+        )
+        .map_err(wasm_error)?;
+
+    linker
+        .func_wrap(
+            "helio",
+            "read_note",
+            |mut caller: Caller<'_, WasmHost>,
+             path_ptr: i32,
+             path_len: i32,
+             out_ptr: i32,
+             out_cap: i32|
+             -> i32 {
+                let Some(path) = guest_string(&mut caller, path_ptr, path_len) else {
+                    return -4;
+                };
+                let rel = match sanitize_rel(path.trim()) {
+                    Ok(rel) => rel,
+                    Err(_) => return -1,
+                };
+                let (bytes, error) = {
+                    let state = caller.data_mut();
+                    if !state
+                        .capabilities
+                        .iter()
+                        .any(|capability| capability == "vault.read")
+                    {
+                        state.audit.push(audit_entry(
+                            &state.plugin_id,
+                            "vault.read",
+                            "denied",
+                            &rel,
+                        ));
+                        (Vec::new(), -1)
+                    } else {
+                        match state.index.vault().read(&rel) {
+                            Ok(text) => (text.into_bytes(), 0),
+                            Err(_) => (Vec::new(), -3),
+                        }
+                    }
+                };
+                if error != 0 {
+                    return error;
+                }
+                if out_cap < 0 || bytes.len() > out_cap as usize || out_ptr < 0 {
+                    return -2;
+                }
+                let Some(memory) = caller
+                    .get_export("memory")
+                    .and_then(|export| export.into_memory())
+                else {
+                    return -4;
+                };
+                if memory.write(&mut caller, out_ptr as usize, &bytes).is_err() {
+                    return -4;
+                }
+                bytes.len() as i32
+            },
+        )
+        .map_err(wasm_error)?;
+
+    linker
+        .func_wrap(
+            "helio",
+            "write_note",
+            |mut caller: Caller<'_, WasmHost>,
+             path_ptr: i32,
+             path_len: i32,
+             body_ptr: i32,
+             body_len: i32|
+             -> i32 {
+                let Some(path) = guest_string(&mut caller, path_ptr, path_len) else {
+                    return -4;
+                };
+                let Some(body) = guest_string(&mut caller, body_ptr, body_len) else {
+                    return -4;
+                };
+                let state = caller.data_mut();
+                let rel = match sanitize_rel(path.trim()) {
+                    Ok(rel) => rel,
+                    Err(_) => {
+                        state.audit.push(audit_entry(
+                            &state.plugin_id,
+                            "vault.write",
+                            "denied",
+                            &path,
+                        ));
+                        return -1;
+                    }
+                };
+                if !allowed_write(&state.capabilities, &rel) {
+                    state
+                        .audit
+                        .push(audit_entry(&state.plugin_id, "vault.write", "denied", &rel));
+                    return -1;
+                }
+                let existed = state.index.note_by_path(&rel).ok().flatten().is_some();
+                match state.index.save_note(&rel, &body) {
+                    Ok(_) => {
+                        state.audit.push(audit_entry(
+                            &state.plugin_id,
+                            "vault.write",
+                            if existed { "open" } else { "create" },
+                            &rel,
+                        ));
+                        state.last_write = Some((rel, !existed));
+                        0
+                    }
+                    Err(_) => -4,
+                }
+            },
+        )
+        .map_err(wasm_error)?;
+
+    Ok(())
 }
 
 fn state_for(declared: &[String], granted: &[String]) -> PluginState {
@@ -446,7 +736,7 @@ fn state_for(declared: &[String], granted: &[String]) -> PluginState {
 fn load_one(
     dir: &Path,
     manifest_path: &Path,
-) -> std::result::Result<(Manifest, Option<PathBuf>), String> {
+) -> std::result::Result<(Manifest, Option<PathBuf>, Option<PathBuf>), String> {
     let text = fs::read_to_string(manifest_path).map_err(|e| format!("plugin.json: {e}"))?;
     let manifest: Manifest =
         serde_json::from_str(&text).map_err(|e| format!("plugin.json: {e}"))?;
@@ -461,7 +751,17 @@ fn load_one(
         }
         None => None,
     };
-    Ok((manifest, style_file))
+    let entry = if manifest.tier == "wasm" {
+        let name = manifest.entry.as_deref().unwrap_or("plugin.wasm");
+        let path = dir.join(name);
+        if !path.is_file() {
+            return Err(format!("{name} is missing"));
+        }
+        Some(path)
+    } else {
+        None
+    };
+    Ok((manifest, style_file, entry))
 }
 
 fn validate(manifest: &Manifest) -> std::result::Result<(), String> {
@@ -483,9 +783,9 @@ fn validate(manifest: &Manifest) -> std::result::Result<(), String> {
             manifest.api
         ));
     }
-    if manifest.tier != "declarative" {
+    if manifest.tier != "declarative" && manifest.tier != "wasm" {
         return Err(format!(
-            "tier {:?} is not supported yet; only declarative plugins load",
+            "tier {:?} is not supported yet; use 'declarative' or 'wasm'",
             manifest.tier
         ));
     }
@@ -511,22 +811,30 @@ fn validate(manifest: &Manifest) -> std::result::Result<(), String> {
         if command.title.trim().is_empty() {
             return Err(format!("command {:?} has no title", command.id));
         }
-        if command.filename.trim().is_empty() {
-            return Err(format!("command {:?} has no filename", command.id));
-        }
-        if command.template.trim().is_empty() {
-            return Err(format!("command {:?} has no template", command.id));
-        }
-        if command.filename.contains('/') || command.filename.contains('\\') {
-            return Err(format!(
-                "command {:?} filename must not contain a path",
-                command.id
-            ));
+        if manifest.tier == "declarative" {
+            if command.filename.trim().is_empty() {
+                return Err(format!("command {:?} has no filename", command.id));
+            }
+            if command.template.trim().is_empty() {
+                return Err(format!("command {:?} has no template", command.id));
+            }
+            if command.filename.contains('/') || command.filename.contains('\\') {
+                return Err(format!(
+                    "command {:?} filename must not contain a path",
+                    command.id
+                ));
+            }
         }
     }
     if let Some(style) = &manifest.style {
         if style.contains('/') || style.contains('\\') || !style.ends_with(".css") {
             return Err("style must be a .css filename in the plugin directory".into());
+        }
+    }
+    if manifest.tier == "wasm" {
+        let entry = manifest.entry.as_deref().unwrap_or("plugin.wasm");
+        if entry.contains('/') || entry.contains('\\') || !entry.ends_with(".wasm") {
+            return Err("entry must be a .wasm filename in the plugin directory".into());
         }
     }
     Ok(())

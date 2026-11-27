@@ -1147,6 +1147,16 @@ kbd {
   color: var(--muted);
 }
 
+.plugin-tier {
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  font-size: 9.5px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
 .plugin-state {
   margin-left: auto;
   padding: 1px 7px;
