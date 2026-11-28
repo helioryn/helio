@@ -8,6 +8,7 @@
 use helio_core::index::Outgoing;
 use helio_core::plugins::{self, PluginHost, PluginState};
 use helio_core::search::SearchQuery;
+use helio_core::sync::{SyncEngine, SyncReport};
 use helio_core::{
     Index, IndexOptions, LinkKind, NoteRow, Stage, Vault, VaultWatcher, WatchOptions,
 };
@@ -474,6 +475,30 @@ async fn plugin_styles(state: State<'_, AppState>) -> Result<String, String> {
     .map_err(|e| e.to_string())?
 }
 
+/// One sync pass against a shared folder: capture local edits, adopt peers,
+/// merge, then publish this replica's snapshots.
+#[tauri::command]
+async fn sync_now(folder: String, state: State<'_, AppState>) -> Result<SyncReport, String> {
+    let session = state.session.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut guard = session.lock().map_err(|_| "compendium lock poisoned")?;
+        let s = guard.as_mut().ok_or("no compendium is open")?;
+        let paths: Vec<String> = s
+            .index
+            .note_list()
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .map(|note| note.path)
+            .collect();
+        let mut engine = SyncEngine::open(s.vault.root()).map_err(|e| e.to_string())?;
+        engine
+            .sync_folder(std::path::Path::new(&folder), &mut s.index, &paths)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// Deletes and rebuilds the index for the open compendium. The index is
 /// disposable by design, so this is safe; the session and watcher are replaced
 /// with fresh ones.
@@ -929,6 +954,7 @@ pub fn run() {
             install_example_plugin,
             run_plugin_command,
             plugin_styles,
+            sync_now,
             sync_external,
             vault_stats,
         ])

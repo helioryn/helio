@@ -16,6 +16,8 @@ export interface Prefs {
   lineNumbers: boolean;
   /** Folder for new notes; "" means the compendium root. */
   newNoteFolder: string;
+  /** Shared folder used by the manual sync. "" means not configured. */
+  syncFolder: string;
   restoreLast: boolean;
 }
 
@@ -28,6 +30,7 @@ export const DEFAULT_PREFS: Prefs = {
   spellcheck: true,
   lineNumbers: false,
   newNoteFolder: "Inbox",
+  syncFolder: "",
   restoreLast: true,
 };
 
@@ -67,6 +70,10 @@ export function loadPrefs(): Prefs {
         typeof value.newNoteFolder === "string"
           ? value.newNoteFolder
           : DEFAULT_PREFS.newNoteFolder,
+      syncFolder:
+        typeof value.syncFolder === "string"
+          ? value.syncFolder
+          : DEFAULT_PREFS.syncFolder,
       restoreLast:
         typeof value.restoreLast === "boolean"
           ? value.restoreLast

@@ -63,6 +63,9 @@ The desktop shell (`apps/desktop`) is a Tauri 2 window over the same core:
 - **Settings** (⌘,): theme, editor font/size/measure, autosave delay, spellcheck,
   line numbers, default new-note folder, restore-last-note, index rebuild with
   progress, and an About section. Preferences stay on this machine.
+- **Sync alpha**: a Loro CRDT per note, state-vector merge, and a shared-folder
+  transport driven by **Settings → Sync → Sync now**. Merged Markdown is written
+  back to disk; there are no conflict copies. No relay or E2EE yet.
 - **Plugins, two tiers**: declarative (commands, templates, CSS) and WASM
   (a sandboxed module with no WASI, a 64 MiB memory ceiling and a fuel budget).
   A plugin is inert until its capabilities are granted for the compendium;
@@ -73,8 +76,9 @@ The desktop shell (`apps/desktop`) is a Tauri 2 window over the same core:
 Clicking a wiki link opens the note; if it does not exist yet, Helio creates it
 at the path the link names. Attachments are recognised but not previewed.
 
-Not built yet: moving existing notes between folders, tabs, rename, sync/CRDT,
-the JS plugin tier, capture/import/export, mobile.
+Not built yet: moving existing notes between folders, tabs, rename, the hosted
+relay and E2EE, real-time collaboration, the JS plugin tier,
+capture/import/export, mobile.
 
 ## Layout
 
@@ -186,6 +190,27 @@ seed 42 produces byte-identical vaults today and in the future.
   20 MB note that is 20 MB per hit. Notes above 16 KB return a stored preview
   instead. This is the one deliberate quality trade-off in search today; see
   `docs/BENCHMARKS.md`.
+
+## Sync
+
+Every note has a Loro CRDT holding its text. The state lives in
+`.helio/sync/<hash>.loro` and is disposable in the same sense as the index: lose
+it and the note re-initialises from the Markdown, without history. A per-vault
+replica id distinguishes devices.
+
+Settings → Sync lets you pick a shared folder (iCloud, Dropbox, a network drive)
+and run **Sync now**. One pass reconciles local edits, pulls every other
+replica's `state-<id>.json`, merges, writes the merged Markdown back, and
+publishes this replica's snapshots. Full snapshots keep the alpha transport
+simple and idempotent; delta vectors are already implemented at the per-note
+level and are what the relay will use.
+
+**Bootstrap rule:** a second device must sync before editing. Two replicas that
+independently initialise from the same file have distinct operation histories,
+and merging them would duplicate text. The first sync adopts the peer's
+snapshots; edits made before that adoption are not merged.
+
+Deletions are not synchronised yet, and neither is attachment content.
 
 ## Plugins
 

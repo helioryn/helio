@@ -107,6 +107,13 @@ export interface PluginsView {
   errors: string[];
 }
 
+export interface SyncReport {
+  pulled: number;
+  merged: string[];
+  pushed: number;
+  peers: number;
+}
+
 export interface PluginRun {
   path: string;
   title: string;
@@ -153,6 +160,7 @@ export const api = {
   runPluginCommand: (plugin: string, command: string) =>
     invoke<PluginRun>("run_plugin_command", { plugin, command }),
   pluginStyles: () => invoke<string>("plugin_styles"),
+  syncNow: (folder: string) => invoke<SyncReport>("sync_now", { folder }),
   syncExternal: (paths: string[]) => invoke<SyncOutcome>("sync_external", { paths }),
   vaultStats: () => invoke<Stats>("vault_stats"),
   onIndexProgress: (cb: (p: IndexProgress) => void): Promise<UnlistenFn> =>

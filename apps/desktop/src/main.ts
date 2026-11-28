@@ -10,6 +10,7 @@ import {
   type PluginsView,
   type SearchHit,
   type Stats,
+  type SyncReport,
   type VaultInfo,
 } from "./api";
 import { NoteEditor } from "./editor";
@@ -152,6 +153,7 @@ let paletteMode: PaletteMode = "open";
 let paletteRows: PaletteRow[] = [];
 let paletteIndex = 0;
 let pluginsView: PluginsView | null = null;
+let lastSyncReport: SyncReport | null = null;
 /// Folder the palette's "new note" or "new folder" will land in.
 let paletteFolder: string | null = null;
 
@@ -1233,6 +1235,56 @@ function renderPluginCards(parent: HTMLElement): void {
   }
 }
 
+/* ------------------------------------------------------------------- sync */
+
+async function chooseSyncFolder(): Promise<void> {
+  try {
+    const picked = await openDialog({
+      directory: true,
+      multiple: false,
+      title: "Choose a shared sync folder",
+    });
+    if (typeof picked === "string" && picked) {
+      prefs.syncFolder = picked;
+      savePrefs(prefs);
+      lastSyncReport = null;
+      renderSettings();
+    }
+  } catch (error) {
+    toast(message(error));
+  }
+}
+
+async function runSync(): Promise<void> {
+  if (!prefs.syncFolder) {
+    toast("Choose a shared sync folder first.");
+    return;
+  }
+  try {
+    const report = await api.syncNow(prefs.syncFolder);
+    lastSyncReport = report;
+
+    const fresh = await api.listNotes();
+    notes = fresh;
+    byPath = new Map(notes.map((note) => [note.path, note]));
+    for (const note of notes) addDir(folderOf(note.path));
+    rebuildIndexes();
+    renderList();
+    if (shell && !shell.settings.hidden) renderSettings();
+
+    if (current && report.merged.includes(current.path) && !dirty) {
+      const updated = await api.readNote(current.path);
+      applyExternal(updated);
+    }
+    void refreshStats();
+    toast(
+      `Sync complete: ${report.pulled} pulled, ${report.pushed} pushed.`,
+    );
+  } catch (error) {
+    toast(`Sync failed: ${message(error)}`);
+  }
+}
+
 /* --------------------------------------------------------------- settings */
 
 function openSettings(): void {
@@ -1436,6 +1488,43 @@ function renderSettings(): void {
     }),
     "Reopen the note you had open when Helio last quit.",
   );
+
+  const sync = section("Sync");
+  const syncTarget = h("div", "settings-control settings-path-block");
+  syncTarget.append(
+    h("span", "settings-path", prefs.syncFolder || "No folder chosen"),
+  );
+  const choose = h("button", "settings-btn", "Choose…");
+  choose.type = "button";
+  choose.addEventListener("click", () => void chooseSyncFolder());
+  syncTarget.append(choose);
+  row(
+    sync,
+    "Shared folder",
+    syncTarget,
+    "A folder both devices can see: iCloud, Dropbox, a network drive. Notes stay Markdown; snapshots are JSON.",
+  );
+
+  const syncNowButton = h("button", "settings-btn", "Sync now");
+  syncNowButton.type = "button";
+  syncNowButton.disabled = !prefs.syncFolder;
+  syncNowButton.addEventListener("click", () => void runSync());
+  row(
+    sync,
+    "Run a sync",
+    syncNowButton,
+    lastSyncReport
+      ? `Last: ${lastSyncReport.pulled} pulled · ${lastSyncReport.pushed} pushed`
+      : "Pulls peers, merges, then publishes this replica.",
+  );
+  if (lastSyncReport && lastSyncReport.merged.length > 0) {
+    const mergedList = h("div", "plugin-audit");
+    mergedList.append(h("div", "plugin-audit-title", "Merged notes"));
+    for (const path of lastSyncReport.merged.slice(0, 8)) {
+      mergedList.append(h("div", "", path));
+    }
+    sync.append(mergedList);
+  }
 
   const compendium = section("Compendium");
   const pathBlock = h("div", "settings-control settings-path-block");

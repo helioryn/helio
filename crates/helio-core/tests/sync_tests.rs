@@ -171,7 +171,7 @@ fn crdt_state_survives_reopen() {
     let mut reopened = SyncEngine::open(root).unwrap();
     let vv = reopened.version_vector("note.md").unwrap();
     assert!(!vv.is_empty());
-    assert_eq!(reopened.reconcile("note.md").unwrap(), false);
+    assert!(!reopened.reconcile("note.md").unwrap());
 }
 
 #[test]
