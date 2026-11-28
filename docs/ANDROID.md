@@ -51,11 +51,20 @@ The Android project is generated once and committed under
 ```sh
 cd apps/desktop
 npx tauri android init        # only if gen/android is missing
+
+# Release APK: the one to put on a phone (~37 MB)
+npx tauri android build --target aarch64
+
+# Debug APK: faster to build, very large (~950 MB with symbols)
 npx tauri android build --debug --target aarch64
 ```
 
-The debug APK is signed with the Android debug keystore, so it installs on a
-phone with "install unknown apps" allowed. It is not for distribution.
+Release builds are signed when `gen/android/keystore.properties` exists (it is
+gitignored). This checkout has a local preview key at
+`~/.android/helio-preview.jks`; keep it if you want to update the installed app.
+Without the file, the build produces an unsigned APK that will not install.
+This is a preview key, not a distribution key: do not publish the APK or use it
+for a store release.
 
 ## Install
 
@@ -63,21 +72,31 @@ With USB debugging enabled, or an emulator running:
 
 ```sh
 adb devices
-adb install -r src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
+adb install -r src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk
 ```
+
+On the phone, enable Developer options (tap **Build number** seven times) and
+**USB debugging**, then accept the RSA prompt. For wireless debugging, use
+**Pair device with pairing code** and `adb pair` / `adb connect`. Alternatively,
+copy the APK to the phone and open it, allowing installs from that file manager.
+
+The sample lives at
+`Android/data/com.helio.app/files/Documents/Helio`; Android may hide that folder
+from file managers, but the app owns it.
 
 For iterative work, `npx tauri android dev` runs the Vite dev server, builds and
 installs on the connected device.
 
-The debug APK is large (~480 MB) because it carries unoptimised Rust plus debug
-symbols. A release build needs a signing keystore and is the right way to judge
-mobile performance; this preview is for functional testing.
+The debug APK is large (~950 MB) because it carries unoptimised Rust plus debug
+symbols; use the ~37 MB release APK for a phone. The release build is also the
+only meaningful performance signal.
 
 The generated project pins `compileSdk`/`targetSdk` to 36. Tauri's template
 defaults to 37; raise both if your SDK has the newer platform.
 
 Verified on an arm64 Android 16 emulator: welcome, sample vault, drawer
-navigation, live preview, editing with autosave, and re-opening after restart.
+navigation, live preview, editing with autosave, restart, and a signed release
+APK (activity start ~390 ms on the emulator).
 
 ## Later
 
