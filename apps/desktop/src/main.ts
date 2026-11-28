@@ -99,6 +99,7 @@ const toastHost = document.getElementById("toasts")!;
 /// The Android build is a preview: folder picking and the sync folder are
 /// desktop-only until SAF and a mobile sync transport exist.
 const isMobilePreview = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+const isTouchDevice = window.matchMedia("(pointer: coarse)").matches;
 
 let prefs = loadPrefs();
 applyPrefs(prefs);
@@ -876,7 +877,7 @@ async function openNote(path: string, opts: { focus?: boolean } = {}): Promise<v
     renderList();
     renderHits();
     void loadRail(content.path);
-    if (opts.focus !== false) editor.focus();
+    if (opts.focus !== false && !isTouchDevice) editor.focus();
   } catch (error) {
     toast(`Could not open ${path}: ${message(error)}`);
   }

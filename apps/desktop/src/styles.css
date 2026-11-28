@@ -155,78 +155,7 @@ kbd {
   display: none;
 }
 
-@media (max-width: 780px) {
-  .app {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .sidebar {
-    display: flex;
-    position: fixed;
-    top: 0;
-    bottom: 0;
-    left: 0;
-    z-index: 30;
-    width: min(86vw, 360px);
-    transform: translateX(-102%);
-    transition: transform 160ms ease;
-    box-shadow: var(--shadow);
-    padding-top: env(safe-area-inset-top);
-  }
-  .app.menu-open .sidebar {
-    transform: none;
-  }
-  .scrim {
-    position: fixed;
-    inset: 0;
-    z-index: 25;
-    background: rgba(0, 0, 0, 0.5);
-  }
-  .app.menu-open .scrim {
-    display: block;
-  }
-  .mobile-only {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    align-self: center;
-    padding: 4px 7px;
-    font-size: 17px;
-    line-height: 1;
-  }
-  .note-head {
-    padding: calc(14px + env(safe-area-inset-top)) 16px 10px;
-    gap: 10px;
-  }
-  .note-title {
-    font-size: 18px;
-  }
-  .note-tools {
-    gap: 6px;
-  }
-  .note-tools .ghost-btn {
-    display: none;
-  }
-  .note-path {
-    font-size: 10px;
-  }
-  .cm-content {
-    padding: 18px 16px 45vh;
-  }
-  .statusbar {
-    padding: 7px 16px calc(7px + env(safe-area-inset-bottom));
-  }
-  .progress {
-    padding: 6px 16px;
-  }
-  .graph-head {
-    padding-top: calc(12px + env(safe-area-inset-top));
-  }
-  .welcome,
-  .splash {
-    padding-top: env(safe-area-inset-top);
-    padding-bottom: env(safe-area-inset-bottom);
-  }
-}
+
 
 /* --------------------------------------------------------------- sidebar */
 
@@ -1342,5 +1271,83 @@ kbd {
   to {
     opacity: 1;
     transform: none;
+  }
+}
+
+/* Mobile overrides last: equal-specificity rules above must not win. */
+@media (max-width: 780px) {
+  .app {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sidebar {
+    display: flex;
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 30;
+    width: min(86vw, 360px);
+    transform: translateX(-102%);
+    transition: transform 160ms ease;
+    box-shadow: var(--shadow);
+    padding-top: calc(32px + env(safe-area-inset-top));
+    padding-bottom: calc(20px + env(safe-area-inset-bottom));
+  }
+  .app.menu-open .sidebar {
+    transform: none;
+  }
+  .vault-head [data-action="pick-vault"] {
+    display: none;
+  }
+  .scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 25;
+    background: rgba(0, 0, 0, 0.5);
+  }
+  .app.menu-open .scrim {
+    display: block;
+  }
+  .mobile-only {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    align-self: center;
+    padding: 4px 7px;
+    font-size: 17px;
+    line-height: 1;
+  }
+  .note-head {
+    padding: calc(42px + env(safe-area-inset-top)) 16px 10px;
+    gap: 10px;
+  }
+  .note-title {
+    font-size: 18px;
+  }
+  .note-tools {
+    gap: 6px;
+  }
+  .note-tools .ghost-btn {
+    display: none;
+  }
+  .note-path {
+    font-size: 10px;
+  }
+  .cm-content {
+    padding: 18px 16px 45vh;
+  }
+  .statusbar {
+    padding: 7px 16px calc(32px + env(safe-area-inset-bottom));
+  }
+  .progress {
+    padding: 6px 16px;
+  }
+  .graph-head {
+    padding-top: calc(40px + env(safe-area-inset-top));
+  }
+  .welcome,
+  .splash {
+    padding-top: calc(42px + env(safe-area-inset-top));
+    padding-bottom: calc(32px + env(safe-area-inset-bottom));
   }
 }
