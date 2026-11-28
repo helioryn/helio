@@ -4,13 +4,28 @@ A local-first notebook that opens instantly at 50,000 notes.
 
 Plain Markdown files in a folder you own, a Rust core that does the scanning,
 parsing, indexing and searching, a Tauri 2 desktop app, and — later — native
-mobile shells over the same core. `docs/STRATEGY.md` is the research and the locked decisions; this
-README is the state of the build.
+mobile shells over the same core. `docs/STRATEGY.md` is the research and the
+locked decisions; this README is the state of the build.
+
+**Licence:** FSL-1.1-ALv2 (app) · Apache-2.0 (core) · [Privacy](PRIVACY.md) ·
+[Security](SECURITY.md) · [Contributing](CONTRIBUTING.md)
+
+> **Alpha.** This is a working build, not a production release. Back up your
+> vault, and treat sync as new. The editor, files, search, graph and plugins are
+> usable daily.
+
+![The Helio editor with live preview and folder tree](docs/assets/editor.png)
+
+*Folder tree, live preview, search, backlinks and plugin commands.*
+
+![The link graph around a note](docs/assets/graph.png)
+
+*The local link graph: click a node to open it.*
 
 ## Status
 
-**Phase 1 (core) is complete and the Tauri desktop shell is running.** The gate
-the strategy puts before interface work passes on this machine:
+**Alpha: the core, desktop shell, plugins and sync groundwork are working.** The
+gate the strategy puts before interface work passes on this machine:
 
 | Gate (50,000 notes, 111 MB) | Target | Measured |
 |---|---|---|
@@ -93,6 +108,7 @@ apps/
 docs/
   STRATEGY.md       Research, wedges, architecture, licensing, build order.
   BENCHMARKS.md     How the numbers are produced and what they do not prove.
+  assets/           Screenshots.
 prototype/
   macos-swiftui/    Pre-Tauri SwiftUI prototype, kept as a design reference.
 ```
@@ -263,9 +279,22 @@ The model matters more than the tier: grants are per compendium and stored in
 denials are appended to `.helio/plugins/audit.log`. The JS tier will use the
 same grants and audit path.
 
+## Privacy and security
+
+No account, no telemetry, no analytics, no background network traffic. Sync
+writes only to a folder you choose; plugins are inert until you grant
+capabilities for a compendium, and their checks and denials are audited. The
+full policy is [`PRIVACY.md`](PRIVACY.md); report vulnerabilities privately per
+[`SECURITY.md`](SECURITY.md).
+
 ## Licensing
 
-- `helio-core`, the plugin SDK and themes: **Apache-2.0** (`LICENSE-APACHE`).
-- The application: **FSL-1.1-ALv2** (`LICENSE-FSL-1.1-ALv2.md`), converting to
+- `crates/helio-core`, `crates/helio-bench` and the future plugin SDK:
+  **Apache-2.0** (`LICENSE-APACHE`).
+- The application (`apps/desktop`): **FSL-1.1-ALv2** (`LICENSE`), converting to
   Apache-2.0 two years after each release.
-- The sync/publish server: proprietary, not in this repository.
+- The sync/publish/teams server: proprietary, not in this repository.
+- The Helio name, logo and icon are reserved; forks rename.
+
+[`LICENSING.md`](LICENSING.md) has the per-directory table and the contribution
+terms.
