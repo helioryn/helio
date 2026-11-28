@@ -10,6 +10,7 @@ pub mod index;
 pub mod parse;
 pub mod plugins;
 pub mod search;
+pub mod sync;
 pub mod vault;
 pub mod watch;
 

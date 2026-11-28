@@ -25,6 +25,9 @@ pub enum Error {
 
     #[error("plugin error: {0}")]
     Plugin(String),
+
+    #[error("sync error: {0}")]
+    Sync(String),
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
