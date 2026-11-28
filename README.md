@@ -135,6 +135,12 @@ set of notes to `~/Documents/Helio`) or **Choose a compendium**, which accepts
 any folder of Markdown — including an Obsidian vault. The last compendium
 reopens on launch.
 
+**Android preview:** the same app builds for Android as a development preview
+(same webview UI and Rust core). Folder picking and the sync folder are
+desktop-only for now; the sample compendium is the mobile starting point. See
+[`docs/ANDROID.md`](docs/ANDROID.md). The long-term mobile plan remains a native
+Kotlin/Compose shell over the shared core.
+
 **Terminology:** Helio calls a folder of notes a **compendium**. Obsidian calls
 the same thing a vault; the benchmark fixtures still use "vault" as a neutral
 word for a directory of notes. Internally the core type is still `Vault` — that

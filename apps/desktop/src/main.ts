@@ -96,6 +96,9 @@ interface Shell {
 
 const appRoot = document.getElementById("app")!;
 const toastHost = document.getElementById("toasts")!;
+/// The Android build is a preview: folder picking and the sync folder are
+/// desktop-only until SAF and a mobile sync transport exist.
+const isMobilePreview = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 
 let prefs = loadPrefs();
 applyPrefs(prefs);
@@ -184,15 +187,19 @@ async function boot(): Promise<void> {
     }
   });
 
-  const win = getCurrentWindow();
-  await win.onCloseRequested((event) => {
-    if (!dirty) return;
-    event.preventDefault();
-    void (async () => {
-      await saveNow();
-      if (!dirty) await win.destroy();
-    })();
-  });
+  try {
+    const win = getCurrentWindow();
+    await win.onCloseRequested((event) => {
+      if (!dirty) return;
+      event.preventDefault();
+      void (async () => {
+        await saveNow();
+        if (!dirty) await win.destroy();
+      })();
+    });
+  } catch {
+    // Mobile webviews do not expose close requests; the OS manages the app.
+  }
 
   bindGlobalKeys();
 
@@ -242,8 +249,12 @@ function renderWelcome(error?: string): void {
         <h1>Helio</h1>
         <p class="tagline">Your notes. Your files. No trust required.</p>
         <div class="welcome-actions">
-          <button class="btn primary" data-welcome="pick">Choose a compendium</button>
-          <button class="btn" data-welcome="sample">Create a sample compendium</button>
+          ${
+            isMobilePreview
+              ? ""
+              : '<button class="btn primary" data-welcome="pick">Choose a compendium</button>'
+          }
+          <button class="btn ${isMobilePreview ? "primary" : ""}" data-welcome="sample">Create a sample compendium</button>
         </div>
         <p class="hint" data-welcome="hint"></p>
       </div>
@@ -253,7 +264,9 @@ function renderWelcome(error?: string): void {
   if (hint) {
     hint.textContent = error
       ? `Could not open: ${error}`
-      : "Plain Markdown in a folder you own. Nothing leaves this machine.";
+      : isMobilePreview
+        ? "Mobile preview: start with the sample compendium. Importing an existing vault is not wired up yet."
+        : "Plain Markdown in a folder you own. Nothing leaves this machine.";
   }
   appRoot
     .querySelector('[data-welcome="pick"]')
@@ -362,6 +375,7 @@ function shellTemplate(): string {
 
     <main class="editor-pane">
       <header class="note-head">
+        <button class="ghost-btn mobile-only" data-action="toggle-menu" aria-label="Show notes">☰</button>
         <div class="note-titles">
           <div class="note-title" data-ref="title">No note open</div>
           <div class="note-path" data-ref="path"></div>
@@ -429,6 +443,8 @@ function shellTemplate(): string {
         <div class="palette-foot"><kbd>↑</kbd><kbd>↓</kbd> move <kbd>↵</kbd> open <kbd>esc</kbd> close</div>
       </div>
     </div>
+
+    <div class="scrim" data-action="close-menu"></div>
 
     <div class="settings" data-ref="settings" hidden>
       <div class="settings-box">
@@ -540,6 +556,12 @@ function renderShell(): void {
         break;
       case "graph-close":
         closeGraph();
+        break;
+      case "toggle-menu":
+        shell?.root.classList.toggle("menu-open");
+        break;
+      case "close-menu":
+        shell?.root.classList.remove("menu-open");
         break;
       case "settings":
         openSettings();
@@ -848,6 +870,7 @@ async function openNote(path: string, opts: { focus?: boolean } = {}): Promise<v
     }
     document.title = `${content.title} — Helio`;
     localStorage.setItem(lastKey(), path);
+    shell?.root.classList.remove("menu-open");
     expandAncestors(content.path);
 
     renderList();
@@ -1489,7 +1512,8 @@ function renderSettings(): void {
     "Reopen the note you had open when Helio last quit.",
   );
 
-  const sync = section("Sync");
+  const sync = isMobilePreview ? null : section("Sync");
+  if (sync) {
   const syncTarget = h("div", "settings-control settings-path-block");
   syncTarget.append(
     h("span", "settings-path", prefs.syncFolder || "No folder chosen"),
@@ -1525,6 +1549,7 @@ function renderSettings(): void {
     }
     sync.append(mergedList);
   }
+  }
 
   const compendium = section("Compendium");
   const pathBlock = h("div", "settings-control settings-path-block");
@@ -1541,13 +1566,21 @@ function renderSettings(): void {
     "Safe: deletes .helio/index.sqlite and re-reads every note.",
   );
 
-  const openAnother = h("button", "settings-btn", "Open another compendium…");
-  openAnother.type = "button";
-  openAnother.addEventListener("click", () => {
-    closeSettings();
-    void pickVault();
-  });
-  row(compendium, "Switch", openAnother);
+  if (isMobilePreview) {
+    row(
+      compendium,
+      "Mobile preview",
+      h("span", "settings-hint", "Folder switching and sync are desktop-only for now."),
+    );
+  } else {
+    const openAnother = h("button", "settings-btn", "Open another compendium…");
+    openAnother.type = "button";
+    openAnother.addEventListener("click", () => {
+      closeSettings();
+      void pickVault();
+    });
+    row(compendium, "Switch", openAnother);
+  }
 
   const pluginsSection = section("Plugins");
   renderPluginCards(pluginsSection);

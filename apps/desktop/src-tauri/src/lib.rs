@@ -357,10 +357,17 @@ async fn open_vault(
 
     let vault = Vault::open(&root).map_err(|e| e.to_string())?;
     let watch_app = app.clone();
-    let watcher = VaultWatcher::spawn(&vault, WatchOptions::default(), move |paths| {
+    let watcher = match VaultWatcher::spawn(&vault, WatchOptions::default(), move |paths| {
         let _ = watch_app.emit("vault-changed", paths);
-    })
-    .map_err(|e| e.to_string())?;
+    }) {
+        Ok(watcher) => Some(watcher),
+        Err(error) => {
+            // Android, network folders and exhausted inotify watches can all
+            // refuse a watcher. Saving and searching still work without one.
+            eprintln!("helio: watcher unavailable: {error}");
+            None
+        }
+    };
 
     {
         let mut session = state
@@ -370,11 +377,12 @@ async fn open_vault(
         *session = Some(Session { vault, index });
     }
     // Dropping the previous watcher outside the lock; it joins its thread.
-    let previous = state
-        .watcher
-        .lock()
-        .map_err(|_| "watcher lock poisoned")?
-        .replace(watcher);
+    let previous = {
+        let mut slot = state.watcher.lock().map_err(|_| "watcher lock poisoned")?;
+        let previous = slot.take();
+        *slot = watcher;
+        previous
+    };
     drop(previous);
 
     save_last_compendium(&app, &root);
@@ -537,11 +545,16 @@ async fn create_sample_vault(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<VaultInfo, String> {
-    let base = app
-        .path()
-        .document_dir()
-        .map_err(|e| format!("no documents directory: {e}"))?
-        .join("Helio");
+    // Desktop uses Documents; mobile has no writable Documents directory, so
+    // fall back to the app's private data directory.
+    let base = match app.path().document_dir() {
+        Ok(dir) if std::fs::create_dir_all(&dir).is_ok() => dir.join("Helio"),
+        _ => app
+            .path()
+            .app_data_dir()
+            .map_err(|e| format!("no data directory: {e}"))?
+            .join("Helio"),
+    };
     std::fs::create_dir_all(&base).map_err(|e| e.to_string())?;
 
     for (rel, body) in SAMPLE_NOTES {
@@ -929,6 +942,7 @@ async fn vault_stats(state: State<'_, AppState>) -> Result<StatsDto, String> {
     .map_err(|e| e.to_string())?
 }
 
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
