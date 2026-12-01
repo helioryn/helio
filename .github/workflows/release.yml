@@ -45,6 +45,9 @@ jobs:
         with:
           workspaces: "apps/desktop/src-tauri -> target"
 
+      - name: Add Rust target
+        run: rustup target add ${{ matrix.target }}
+
       - name: Linux dependencies
         if: matrix.platform == 'ubuntu-22.04'
         run: |
@@ -113,6 +116,10 @@ jobs:
         if: steps.signing.outputs.enabled == 'true'
         with:
           workspaces: "apps/desktop/src-tauri -> target"
+
+      - name: Add Android Rust target
+        if: steps.signing.outputs.enabled == 'true'
+        run: rustup target add aarch64-linux-android
 
       - uses: android-actions/setup-android@v3
         if: steps.signing.outputs.enabled == 'true'
