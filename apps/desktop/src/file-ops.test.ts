@@ -170,6 +170,13 @@ vi.mock("./graph", () => ({
   renderGraph: () => () => {},
 }));
 
+vi.mock("./updates", () => ({
+  checkAndroidUpdate: vi.fn(async () => null),
+  checkDesktopUpdate: vi.fn(async () => null),
+  downloadAndroidUpdate: vi.fn(async () => {}),
+  installDesktopUpdate: vi.fn(async () => {}),
+}));
+
 async function bootApp(): Promise<void> {
   vi.resetModules();
   window.matchMedia = ((query: string) => ({
@@ -323,6 +330,28 @@ describe("file operations and recovery", () => {
     );
     await vi.waitFor(() =>
       expect(document.querySelector(".note-title")?.textContent).toBe("Note"),
+    );
+  });
+
+  it("checks for a desktop update and asks before installing", async () => {
+    const updates = await import("./updates");
+    vi.mocked(updates.checkDesktopUpdate).mockResolvedValueOnce({
+      version: "0.2.0",
+      body: "Fixes and improvements.",
+    } as Awaited<ReturnType<typeof updates.checkDesktopUpdate>>);
+    await bootApp();
+
+    byAction("settings").click();
+    await vi.waitFor(() => expect(byText("Check now")).toBeTruthy());
+    byText("Check now").click();
+    await vi.waitFor(() =>
+      expect((document.querySelector(".confirm") as HTMLElement).hidden).toBe(false),
+    );
+    expect(document.querySelector(".confirm")?.textContent).toContain("0.2.0");
+    byAction("confirm-accept").click();
+
+    await vi.waitFor(() =>
+      expect(updates.installDesktopUpdate).toHaveBeenCalledOnce(),
     );
   });
 });

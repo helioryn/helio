@@ -45,11 +45,16 @@ days. Credit is offered unless you prefer otherwise.
     refused and audited. Stylesheets may not load remote resources (`@import`,
     `url()`) or scriptable CSS.
 - **The webview runs under a Content-Security-Policy** that blocks remote
-  scripts, objects, frames and form posts, and limits connections to IPC and the
-  local dev server. Inline style is permitted for CodeMirror and granted plugin
-  styles; inline script is permitted for the theme bootstrap. There is no
-  untrusted HTML sink: note text is rendered as text and search snippets are
-  escaped.
+  scripts, objects, frames and form posts, and limits connections to IPC, the
+  local dev server, and the GitHub releases API used by the Android update
+  check. Inline style is permitted for CodeMirror and granted plugin styles;
+  inline script is permitted for the theme bootstrap. There is no untrusted HTML
+  sink: note text is rendered as text and search snippets are escaped.
+- **Updates are signed on desktop.** The Tauri updater checks a minisign
+  signature against the public key compiled into the app before installing.
+  Android APKs are opened in the system browser and require the user's install
+  confirmation; Helio cannot silently replace its own APK. Update checks send
+  only app version and OS/architecture, never vault content.
 - **Sync state is local.** The shared-folder transport writes JSON snapshots of
   CRDT state; it is **not end-to-end encrypted**. Anyone with access to that
   folder can read it. E2EE is planned for the hosted relay, not claimed for the
@@ -61,10 +66,13 @@ days. Credit is offered unless you prefer otherwise.
 report warning-level advisories for `heapless` (0.7 via wasmtime's Cranelift /
 postcard, 0.8 via Loro) and the unmaintained `atomic-polyfill`; those are
 upstream internals, not code we call directly, and were not assessed as reachable
-through Helio's use of those libraries. `chrono` was removed from `helio-core` (replaced by
-`jiff`); it can still appear in the desktop shell's lockfile through Tauri's
-build tooling (`serde_with`), where it is not used at runtime. CI runs the audit
-on every push.
+through Helio's use of those libraries. The desktop lockfile also reports
+`chrono` and `proc-macro-error` through Tauri build tooling, `zbus_names` /
+`zvariant` through the Linux opener/portal stack, and an unsoundness warning in
+`glib` 0.18.5 (Tauri's GTK dependency). These are platform/runtime dependencies
+we do not call directly; the Linux warning is the one to re-check when Tauri
+updates its GTK stack. `chrono` was removed from `helio-core` (replaced by
+`jiff`). CI runs the audit on every push.
 
 ## Known limitations
 

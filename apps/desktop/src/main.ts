@@ -16,6 +16,14 @@ import {
 import { NoteEditor } from "./editor";
 import { renderGraph, type GraphNode } from "./graph";
 import { applyPrefs, loadPrefs, savePrefs, type Prefs } from "./prefs";
+import {
+  checkAndroidUpdate,
+  checkDesktopUpdate,
+  downloadAndroidUpdate,
+  installDesktopUpdate,
+  type AndroidUpdate,
+} from "./updates";
+import type { Update } from "@tauri-apps/plugin-updater";
 import "./styles.css";
 
 /* --------------------------------------------------------------- helpers */
@@ -116,6 +124,8 @@ const toastHost = document.getElementById("toasts")!;
 /// The Android build is a preview: folder picking and the sync folder are
 /// desktop-only until SAF and a mobile sync transport exist.
 const isMobilePreview = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+const isAndroid = /Android/i.test(navigator.userAgent);
+const isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent);
 const isTouchDevice = window.matchMedia("(pointer: coarse)").matches;
 
 let prefs = loadPrefs();
@@ -222,6 +232,9 @@ async function boot(): Promise<void> {
   }
 
   bindGlobalKeys();
+  if (prefs.autoUpdate) {
+    window.setTimeout(() => void checkForUpdates(false), 5000);
+  }
 
   showSplash("Opening your compendium…");
   try {
@@ -1831,6 +1844,38 @@ function renderSettings(): void {
     }
   }
 
+  const updates = section("Updates");
+  if (isIOS) {
+    updates.append(
+      h(
+        "p",
+        "settings-section-hint",
+        "Updates are delivered by the App Store when an iOS build is available.",
+      ),
+    );
+  } else {
+    const updateButton = h("button", "settings-btn", "Check now");
+    updateButton.type = "button";
+    updateButton.addEventListener("click", () => void checkForUpdates(true));
+    row(
+      updates,
+      "Check for updates",
+      updateButton,
+      isAndroid
+        ? "Downloads are opened in your browser; Android asks you to confirm each install. Your notes stay in place."
+        : "Uses the signed release feed. The check sends no notes, file names or compendium information.",
+    );
+    row(
+      updates,
+      "Check automatically",
+      checkbox(prefs.autoUpdate, (value) => {
+        prefs.autoUpdate = value;
+        savePrefs(prefs);
+      }),
+      "After launch, quietly ask whether a newer release exists.",
+    );
+  }
+
   const backups = isMobilePreview ? null : section("Backup");
   if (backups) {
     const backupButton = h("button", "settings-btn", "Back up now…");
@@ -1918,6 +1963,102 @@ async function rebuildIndex(): Promise<void> {
   } catch (error) {
     renderWelcome(message(error));
     toast(message(error));
+  }
+}
+
+async function currentVersion(): Promise<string> {
+  try {
+    return await getVersion();
+  } catch {
+    return "0.1.0";
+  }
+}
+
+async function checkForUpdates(manual: boolean): Promise<void> {
+  if (isAndroid) {
+    await checkForAndroidUpdate(manual);
+    return;
+  }
+  if (isIOS) {
+    if (manual) toast("Updates are delivered by the App Store.");
+    return;
+  }
+  try {
+    const update = await checkDesktopUpdate();
+    if (!update) {
+      if (manual) toast("Helio is up to date.");
+      return;
+    }
+    if (manual) {
+      await offerDesktopUpdate(update);
+    } else {
+      toast(`Helio ${update.version} is available.`, {
+        label: "Install",
+        onAction: () => void offerDesktopUpdate(update),
+      });
+    }
+  } catch (error) {
+    if (manual) toast(`Update check failed: ${message(error)}`);
+  }
+}
+
+async function offerDesktopUpdate(update: Update): Promise<void> {
+  const confirmed = await askConfirm(
+    `Update to Helio ${update.version}?`,
+    update.body?.trim() ||
+      "A signed release is ready. Helio will download it, verify the signature, and restart.",
+    "Download & install",
+  );
+  if (!confirmed) return;
+  if (dirty) await saveNow();
+  if (dirty) {
+    toast("The open note still has unsaved changes, so the update was not installed.");
+    return;
+  }
+  try {
+    toast(`Downloading Helio ${update.version}…`);
+    await installDesktopUpdate(update, () => {});
+  } catch (error) {
+    toast(`Update failed: ${message(error)}`);
+  }
+}
+
+async function checkForAndroidUpdate(manual: boolean): Promise<void> {
+  try {
+    const version = await currentVersion();
+    const update = await checkAndroidUpdate(version);
+    if (!update) {
+      if (manual) toast("Helio is up to date.");
+      return;
+    }
+    if (manual) {
+      await offerAndroidUpdate(update);
+    } else {
+      toast(`Helio ${update.version} is available.`, {
+        label: "Download",
+        onAction: () => void offerAndroidUpdate(update),
+      });
+    }
+  } catch (error) {
+    if (manual) toast(`Update check failed: ${message(error)}`);
+  }
+}
+
+async function offerAndroidUpdate(update: AndroidUpdate): Promise<void> {
+  const notes = update.notes.trim().slice(0, 600);
+  const confirmed = await askConfirm(
+    `Download Helio ${update.version}?`,
+    `${notes ? `${notes}\n\n` : ""}This opens the signed APK in your browser (${formatBytes(
+      update.size,
+    )}). Android will ask you to confirm the install. Your notes stay in place.`,
+    "Download APK",
+  );
+  if (!confirmed) return;
+  try {
+    await downloadAndroidUpdate(update);
+    toast("Download started. Open the APK to install the update.");
+  } catch (error) {
+    toast(`Could not open the download: ${message(error)}`);
   }
 }
 

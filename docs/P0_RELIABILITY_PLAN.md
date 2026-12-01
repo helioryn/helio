@@ -82,8 +82,7 @@ open→edit→save→search. Preserve the 50k performance gate and security test
 Tabs, properties, attachments preview, AI, collaboration, relay/E2EE, mobile
 shells, marketplace. Those remain in `PRODUCT_ROADMAP.md` after reliability.
 
-**Requested and deferred:** live in-app updates. It belongs to P1 because it
-depends on signing/notarization and a release pipeline, and a broken updater is a
-data-loss risk of its own. Design constraint when it lands: a signed manifest,
-staged rollout, a manual download fallback, no silent downgrade, and no vault
-content in the update check.
+**Requested and now implemented after P0:** live in-app updates, with a signed
+desktop manifest, release automation, and a user-approved APK flow on Android.
+See [`UPDATES.md`](UPDATES.md). It still needs an end-to-end published-release
+test and OS code signing before it is production-ready.

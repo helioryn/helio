@@ -1,7 +1,8 @@
 # Privacy
 
 Helio is local-first by design. There is **no account, no telemetry, no
-analytics, no crash reporting, and no background network traffic**.
+analytics, and no crash reporting**. The only background request the app makes
+is an update check, and it can be turned off.
 
 ## On your device
 
@@ -15,6 +16,13 @@ analytics, no crash reporting, and no background network traffic**.
 
 Only through an action you take:
 
+- **An update check.** Helio asks GitHub whether a newer signed release exists.
+  The request contains the app version and operating system/architecture, plus
+  the network metadata any HTTPS request carries (including an IP address). It
+  does **not** contain notes, file names, search terms, vault contents or a user
+  identifier. Automatic checks are on by default and can be disabled in
+  Settings → Updates; manual checks still work when off. An update download is a
+  normal HTTPS transfer from GitHub.
 - **A sync folder you choose.** If you point Settings → Sync at an iCloud,
   Dropbox or network folder, your operating system or cloud provider copies the
   snapshot JSON there. Helio does not operate or see that service. The planned
@@ -29,7 +37,8 @@ Only through an action you take:
   per feature, and never required for the editor, files, search, graph or plugin
   installation.
 
-Nothing is sent to the project. There is no project server in this repository.
+Nothing is sent to the project. There is no project server in this repository;
+update checks go to GitHub's public release feed.
 
 ## Data we hold
 
@@ -53,4 +62,4 @@ collects no personal information from anyone.
 Open a non-sensitive issue for questions. Report vulnerabilities through the
 private process in [`SECURITY.md`](SECURITY.md), not a public issue.
 
-_Last updated: 2026-11-28._
+_Last updated: 2026-12-01._

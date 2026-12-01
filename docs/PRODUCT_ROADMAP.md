@@ -38,6 +38,7 @@ devices, and recover a backup without leaving the app or risking silent loss.
 | Frontend modularisation and component tests | M | None | Maintainability; fewer UI regressions | No |
 | Windows and Linux runtime verification in CI/manual matrix | M | CI runners | Credible cross-platform claim | Yes |
 | Signed in-app updates (signed manifest, staged rollout, manual fallback) | M | Platform signing, release pipeline | Security fixes and improvements without reinstalling | Yes |
+| Exercise the update path end to end on macOS, Windows, Linux AppImage and Android | M | A published release, platform signing | Proves updates install and restart, not just check | Yes |
 
 **Exit criterion:** a reviewer can use Helio for a week without opening another
 editor for routine work.

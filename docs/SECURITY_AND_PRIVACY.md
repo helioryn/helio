@@ -23,7 +23,7 @@ yet and must not be described as shipped.
 | Malicious plugin | Arbitrary code inside the plugin sandbox; hostile manifest/CSS | Yes |
 | Malicious sync peer / shared folder | Crafted bundle, paths, sizes, divergent state | Yes |
 | Local unprivileged process | Reads files the OS permits; cannot attach to the app | Partly (OS-level, not app-level) |
-| Network attacker | Intercepts traffic | No network transport exists yet |
+| Network attacker | Intercepts traffic | Update checks/downloads only; no sync transport yet |
 | Hosted relay operator | Reads stored data | Future; design must prevent it |
 | Compromised dependency | Code execution at build or runtime | Mitigated, not eliminated |
 | Physical attacker with unlocked device | Full user access | Out of scope (OS disk encryption) |
@@ -68,8 +68,12 @@ plausible deniability.
 
 - A Content-Security-Policy restricts scripts, objects, frames, forms, and
   connections.
-- The app makes no network requests. There is no telemetry, analytics, account,
-  or remote font.
+- The app makes one kind of background request: an update check against the
+  signed release feed (and, on Android, the public GitHub releases API). The
+  request contains the app version and OS/architecture, never notes, file names,
+  search terms or an account. Automatic checks can be disabled; the desktop
+  updater verifies a minisign signature before installing. There is no
+  telemetry, analytics, account or remote font.
 - Tauri IPC commands validate paths and return errors rather than panics.
 
 ### Supply chain
@@ -169,8 +173,10 @@ see plaintext.
 5. WASM plugins are sandboxed by wasmtime but the host ABI and capability checks
    are project code, not formally verified.
 6. Dependencies carry warning-level advisories inside wasmtime/Loro internals
-   (`heapless`, `atomic-polyfill`); not assessed as reachable, not proven
-   unreachable.
+   (`heapless`, `atomic-polyfill`) and Tauri's desktop stack (`glib`, `zbus`,
+   `zvariant`, build-tooling `chrono`/`proc-macro-error`); none is a known
+   vulnerability, and the upstream reachability was not proven either way.
+   Re-check them when Tauri updates.
 7. Android preview is signed with a local key and has no update channel.
 8. No auto-update means no remote-code path, but also no fast security patch.
 9. The threat model excludes a compromised OS, malicious local processes with

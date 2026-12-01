@@ -38,7 +38,7 @@ pass; updater or a documented manual update path.
 | Android build | Ready (preview) | arm64 debug + signed release APK, ~38 MB | x86_64/armeabi-v7a not shipped; Play AAB not published |
 | Android runtime | Partial | Welcome, sample compendium, drawer, edit/autosave, restart on emulator | No physical-device QA, no tablet layout, no SAF import |
 | Android sync | Missing | Sync settings hidden on mobile | No folder picker or relay |
-| Android distribution | Partial | GitHub pre-release APK, sideload | Local preview key, no Play listing, no update channel |
+| Android distribution | Partial | GitHub pre-release APK, sideload; in-app update check opens the signed APK | Local preview key, no Play listing, no silent install |
 | iOS | Missing | None | Everything |
 | Native shells | Missing | Webview preview only | Kotlin/Compose and SwiftUI shells over UniFFI |
 
@@ -74,7 +74,7 @@ accessibility audit; one Windows and one Linux runtime pass.
 | Linux `.deb`/AppImage | Missing | No package or runtime verification |
 | Android APK | Preview | Signed with `~/.android/helio-preview.jks`; key is local and not a release key |
 | Android AAB | Built | Not uploaded; Play signing not configured |
-| Auto-update | Missing | Tauri updater not configured; no signed manifest. Requested for 1.0: signed, staged updates with manual fallback; Android updates via Play or a documented sideload check. |
+| Auto-update | Partial | Signed Tauri updater configured for macOS/Windows/AppImage; Android preview checks GitHub APK and opens the download; release workflow added. Not yet exercised end to end after publishing a release; OS code signing still missing. |
 | Release notes | Partial | GitHub releases exist; no changelog discipline |
 | Crash reporting | Missing | Deliberate: no telemetry. Users must report manually |
 
