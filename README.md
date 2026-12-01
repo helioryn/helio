@@ -108,6 +108,13 @@ apps/
 docs/
   STRATEGY.md       Research, wedges, architecture, licensing, build order.
   BENCHMARKS.md     How the numbers are produced and what they do not prove.
+  TECHNICAL_AUDIT.md       What exists, what is measured, what is missing.
+  PRODUCT_VISION.md        Identity, audience, philosophy, differentiation.
+  COMPETITIVE_ANALYSIS.md  Dated comparison with the major products.
+  PRODUCT_ROADMAP.md       P0–P4, with dependencies and release blockers.
+  SECURITY_AND_PRIVACY.md  Threat model, plugin permissions, encryption design.
+  COMMERCIAL_STRATEGY.md   Free/paid boundary, prices, unit economics.
+  RELEASE_READINESS.md     Platform, testing, signing and go/no-go status.
   assets/           Screenshots.
 prototype/
   macos-swiftui/    Pre-Tauri SwiftUI prototype, kept as a design reference.
