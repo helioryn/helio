@@ -14,9 +14,6 @@ pub enum Error {
     #[error("index schema v{found} is newer than this build (supports v{supported}); delete .helio/ or upgrade")]
     SchemaTooNew { found: i64, supported: i64 },
 
-    #[error("query error: {0}")]
-    Query(String),
-
     #[error("watcher error: {0}")]
     Watch(String),
 
