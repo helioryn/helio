@@ -121,8 +121,10 @@ jobs:
         if: steps.signing.outputs.enabled == 'true'
         run: rustup target add aarch64-linux-android
 
-      - uses: android-actions/setup-android@v3
+      - uses: android-actions/setup-android@v4
         if: steps.signing.outputs.enabled == 'true'
+        with:
+          packages: "platform-tools"
 
       - name: Install Android SDK and NDK
         if: steps.signing.outputs.enabled == 'true'

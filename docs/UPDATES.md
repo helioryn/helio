@@ -88,6 +88,26 @@ and can be disabled in Settings; a manual check still works when off.
 An update download is a normal HTTPS transfer from GitHub. No analytics or
 install ID is added.
 
+## Publishing a release
+
+1. Bump the version in `apps/desktop/src-tauri/tauri.conf.json`,
+   `apps/desktop/package.json` and `apps/desktop/src-tauri/Cargo.toml`.
+2. Run the full checks (`cargo test --workspace`, desktop clippy/test, `npm test`,
+   `npm run build`).
+3. Commit, then push a tag that matches the version, e.g.
+   `git tag v0.1.1 && git push origin v0.1.1`.
+4. Wait for the release workflow. It creates a **draft** release with macOS
+   arm64/x64, Linux x64, Windows x64 and an Android arm64 APK.
+5. Inspect the assets and `latest.json` (every platform entry must have a
+   signature and URL). Publish the draft.
+6. Verify
+   `https://github.com/helioryn/helio/releases/latest/download/latest.json`
+   returns the new version, then exercise an actual update on one desktop
+   platform before announcing it.
+
+Do not tag without bumping the version: the updater compares the configured
+version, not the tag name.
+
 ## What is not claimed
 
 - The update channel is not independently audited.
