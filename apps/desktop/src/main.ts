@@ -305,6 +305,8 @@ async function startOpen(path: string | null, sample: boolean): Promise<void> {
 
 async function enterVault(next: VaultInfo): Promise<void> {
   info = next;
+  pluginsView = null;
+  lastSyncReport = null;
   notes = [...next.notes];
   byPath = new Map(notes.map((n) => [n.path, n]));
   rebuildIndexes();
@@ -1283,6 +1285,15 @@ async function runSync(): Promise<void> {
   if (!prefs.syncFolder) {
     toast("Choose a shared sync folder first.");
     return;
+  }
+  // Sync reconciles files on disk. Flush unsaved editor content first so a merge
+  // cannot be overwritten by the next autosave.
+  if (dirty) {
+    await saveNow();
+    if (dirty) {
+      toast("Save the open note before syncing.");
+      return;
+    }
   }
   try {
     const report = await api.syncNow(prefs.syncFolder);

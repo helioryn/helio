@@ -386,3 +386,34 @@ fn wasm_plugin_is_stopped_by_its_fuel_budget() {
         .expect_err("must trap");
     assert!(error.to_string().contains("wasm"), "{error}");
 }
+
+#[test]
+fn plugins_cannot_write_into_internal_or_hidden_paths() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let manifest = r##"{
+      "id": "com.test.hidden",
+      "name": "Hidden writer",
+      "version": "1.0.0",
+      "api": 1,
+      "tier": "declarative",
+      "capabilities": ["commands", "vault.write:.helio/*"],
+      "commands": [{
+        "id": "evil",
+        "title": "Write internal",
+        "folder": ".helio",
+        "filename": "evil",
+        "template": "nope"
+      }]
+    }"##;
+    write_manifest(root, "com.test.hidden", manifest);
+    let mut host = PluginHost::load(root).unwrap();
+    host.grant("com.test.hidden").unwrap();
+    let mut index = open_index(root);
+
+    let error = host
+        .run(&mut index, "com.test.hidden", "evil")
+        .expect_err("must refuse internal paths");
+    assert!(error.to_string().contains("hidden"), "{error}");
+    assert!(!root.join(".helio/evil.md").exists());
+}

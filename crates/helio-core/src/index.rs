@@ -272,10 +272,6 @@ impl Index {
         &self.conn
     }
 
-    pub fn options(&self) -> &IndexOptions {
-        &self.options
-    }
-
     /// Deletes `.helio/`. The next `open` rebuilds from Markdown.
     pub fn reset(root: impl AsRef<Path>) -> Result<()> {
         let dir = root.as_ref().join(INDEX_DIR);
@@ -658,6 +654,14 @@ impl Index {
         let mut ready: Vec<ReadyNote> = Vec::with_capacity(wanted.len());
         for rel in &wanted {
             let path = self.vault.root().join(rel);
+            // Discovery never follows symlinks; an explicit watcher path must
+            // not sneak one into the index either.
+            if std::fs::symlink_metadata(&path)
+                .map(|meta| meta.file_type().is_symlink())
+                .unwrap_or(false)
+            {
+                continue;
+            }
             let meta = std::fs::metadata(&path)?;
             let size = meta.len();
             let mtime = crate::vault::mtime_ns(&meta);

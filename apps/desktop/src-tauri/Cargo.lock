@@ -1911,7 +1911,7 @@ name = "helio-core"
 version = "0.1.0"
 dependencies = [
  "blake3",
- "chrono",
+ "jiff 1.0.3",
  "loro",
  "notify",
  "pulldown-cmark",

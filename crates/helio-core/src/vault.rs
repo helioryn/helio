@@ -3,6 +3,7 @@
 use crate::error::{Error, Result};
 use rayon::prelude::*;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::UNIX_EPOCH;
 use walkdir::{DirEntry, WalkDir};
 
@@ -10,6 +11,8 @@ use walkdir::{DirEntry, WalkDir};
 /// holds our own index, and the rest are VCS/tooling noise that can be huge.
 /// Vault-local directory holding the disposable index.
 pub const INDEX_DIR: &str = ".helio";
+
+static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 pub const DEFAULT_IGNORE_DIRS: &[&str] = &[
     ".obsidian",
@@ -84,20 +87,12 @@ impl Vault {
         &self.root
     }
 
-    pub fn config(&self) -> &VaultConfig {
-        &self.config
-    }
-
     /// Creates the `.helio` directory. Kept out of `open` so that callers that
     /// only browse a vault never write to it.
     pub fn ensure_index_dir(&self) -> Result<PathBuf> {
         let dir = self.root.join(INDEX_DIR);
         std::fs::create_dir_all(&dir)?;
         Ok(dir)
-    }
-
-    pub fn index_dir(&self) -> PathBuf {
-        self.root.join(INDEX_DIR)
     }
 
     pub fn db_path(&self) -> PathBuf {
@@ -209,11 +204,13 @@ impl Vault {
     /// and non-note extensions are all rejected here, which is also what stops
     /// the watcher from reacting to its own `.helio/` writes.
     pub fn is_watched_rel(&self, rel: &str) -> bool {
-        if !self.is_note_path(Path::new(rel)) {
+        let rel = rel.replace('\\', "/");
+        let drive_prefix = rel.len() >= 2 && rel.as_bytes()[1] == b':';
+        if rel.starts_with('/') || drive_prefix || !self.is_note_path(Path::new(&rel)) {
             return false;
         }
         for part in rel.split('/') {
-            if part.is_empty() || part.starts_with('.') {
+            if part.is_empty() || part == "." || part == ".." || part.starts_with('.') {
                 return false;
             }
             if self.config.ignore_dirs.iter().any(|d| d == part) {
@@ -232,13 +229,41 @@ impl Vault {
             .parent()
             .ok_or_else(|| Error::InvalidPath(rel.clone()))?
             .to_path_buf();
-        std::fs::create_dir_all(&parent)?;
-
         let file_name = path
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .ok_or_else(|| Error::InvalidPath(rel.clone()))?;
-        let tmp = parent.join(format!(".{file_name}.helio-tmp-{}", std::process::id()));
+
+        // A symlinked directory inside the vault must not let a write escape it.
+        // Check the nearest existing ancestor *before* creating directories, then
+        // re-check the parent after creation to close the common race.
+        let canonical_root = self.root.canonicalize()?;
+        let mut existing = parent.as_path();
+        while !existing.exists() {
+            existing = existing
+                .parent()
+                .ok_or_else(|| Error::InvalidPath(rel.clone()))?;
+        }
+        let canonical_existing = existing
+            .canonicalize()
+            .map_err(|_| Error::InvalidPath(rel.clone()))?;
+        if !canonical_existing.starts_with(&canonical_root) {
+            return Err(Error::InvalidPath(rel));
+        }
+
+        std::fs::create_dir_all(&parent)?;
+        let canonical_parent = parent
+            .canonicalize()
+            .map_err(|_| Error::InvalidPath(rel.clone()))?;
+        if !canonical_parent.starts_with(&canonical_root) {
+            return Err(Error::InvalidPath(rel));
+        }
+
+        let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let tmp = parent.join(format!(
+            ".{file_name}.helio-tmp-{}-{counter}",
+            std::process::id()
+        ));
         {
             use std::io::Write;
             let mut f = std::fs::File::create(&tmp)?;
@@ -252,6 +277,25 @@ impl Vault {
                 Err(e.into())
             }
         }
+    }
+
+    /// Reads a note that a plugin requested. Restricted to watched notes and to
+    /// files that really live inside the vault, so a symlink cannot turn a
+    /// `vault.read` grant into a read of `/etc` or the app's own state.
+    pub fn read_checked(&self, rel: &str) -> Result<String> {
+        let rel = sanitize_rel(rel)?;
+        if !self.is_watched_rel(&rel) {
+            return Err(Error::InvalidPath(rel));
+        }
+        let path = self.root.join(&rel);
+        let canonical_root = self.root.canonicalize()?;
+        let canonical = path
+            .canonicalize()
+            .map_err(|_| Error::InvalidPath(rel.clone()))?;
+        if !canonical.starts_with(&canonical_root) {
+            return Err(Error::InvalidPath(rel));
+        }
+        self.read_file(&canonical)
     }
 
     pub fn read(&self, rel: &str) -> Result<String> {
@@ -311,9 +355,4 @@ pub fn mtime_ns(meta: &std::fs::Metadata) -> i64 {
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
         .map(|d| d.as_nanos().min(i64::MAX as u128) as i64)
         .unwrap_or(0)
-}
-
-/// Path of a note relative to a vault root, with forward slashes.
-pub fn rel_path(root: &Path, path: &Path) -> Option<String> {
-    relative_path(root, path)
 }

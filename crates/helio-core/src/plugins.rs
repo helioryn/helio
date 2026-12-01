@@ -14,7 +14,7 @@
 use crate::error::{Error, Result};
 use crate::index::Index;
 use crate::vault::sanitize_rel;
-use chrono::Local;
+use jiff::ZonedDateTime;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
@@ -307,6 +307,15 @@ impl PluginHost {
                 continue;
             };
             if let Ok(css) = fs::read_to_string(path) {
+                if !css_is_safe(&css) {
+                    self.audit(
+                        &plugin.id,
+                        "ui.style",
+                        "denied",
+                        "stylesheet contains remote or scriptable CSS",
+                    );
+                    continue;
+                }
                 out.push_str(&format!("/* plugin: {} */\n{}\n", plugin.id, css));
             }
         }
@@ -361,10 +370,10 @@ impl PluginHost {
             .cloned()
             .ok_or_else(|| Error::Plugin(format!("no command {command_id}")))?;
 
-        let now = Local::now();
-        let date = now.format("%Y-%m-%d").to_string();
-        let time = now.format("%H:%M").to_string();
-        let datetime = now.format("%Y-%m-%d %H:%M").to_string();
+        let now = ZonedDateTime::now();
+        let date = now.strftime("%Y-%m-%d").to_string();
+        let time = now.strftime("%H:%M").to_string();
+        let datetime = now.strftime("%Y-%m-%d %H:%M").to_string();
 
         let mut filename = expand(&command.filename, "", &date, &time, &datetime);
         filename = filename.trim().trim_end_matches(".md").to_string();
@@ -382,6 +391,18 @@ impl PluginHost {
             format!("{folder}/{filename}.md")
         };
         let rel = sanitize_rel(&rel).map_err(|e| Error::Plugin(e.to_string()))?;
+
+        if !index.vault().is_watched_rel(&rel) {
+            self.audit(
+                &plugin.id,
+                "vault.write",
+                "denied",
+                &format!("{rel} is not a watched note"),
+            );
+            return Err(Error::Plugin(format!(
+                "plugin may not write {rel}: it is hidden, ignored or internal"
+            )));
+        }
 
         if !allowed_write(&plugin.granted, &rel) {
             self.audit(
@@ -619,11 +640,12 @@ fn register_host_functions(linker: &mut Linker<WasmHost>) -> Result<()> {
                 };
                 let (bytes, error) = {
                     let state = caller.data_mut();
-                    if !state
+                    let allowed = state
                         .capabilities
                         .iter()
                         .any(|capability| capability == "vault.read")
-                    {
+                        && state.index.vault().is_watched_rel(&rel);
+                    if !allowed {
                         state.audit.push(audit_entry(
                             &state.plugin_id,
                             "vault.read",
@@ -632,7 +654,7 @@ fn register_host_functions(linker: &mut Linker<WasmHost>) -> Result<()> {
                         ));
                         (Vec::new(), -1)
                     } else {
-                        match state.index.vault().read(&rel) {
+                        match state.index.vault().read_checked(&rel) {
                             Ok(text) => (text.into_bytes(), 0),
                             Err(_) => (Vec::new(), -3),
                         }
@@ -687,6 +709,15 @@ fn register_host_functions(linker: &mut Linker<WasmHost>) -> Result<()> {
                         return -1;
                     }
                 };
+                if !state.index.vault().is_watched_rel(&rel) {
+                    state.audit.push(audit_entry(
+                        &state.plugin_id,
+                        "vault.write",
+                        "denied",
+                        &format!("{rel} is not a watched note"),
+                    ));
+                    return -1;
+                }
                 if !allowed_write(&state.capabilities, &rel) {
                     state
                         .audit
@@ -712,6 +743,29 @@ fn register_host_functions(linker: &mut Linker<WasmHost>) -> Result<()> {
         .map_err(wasm_error)?;
 
     Ok(())
+}
+
+/// Stylesheets may style the app, not fetch or execute. Remote resources and
+/// CSS escape tricks are refused rather than partially stripped: there is no
+/// asset or network capability for the style tier yet.
+pub fn css_is_safe(css: &str) -> bool {
+    if css.contains('\\') {
+        return false;
+    }
+    let compact: String = css
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect::<String>()
+        .to_ascii_lowercase();
+    const BANNED: &[&str] = &[
+        "@import",
+        "url(",
+        "expression(",
+        "javascript:",
+        "behavior:",
+        "-moz-binding",
+    ];
+    !BANNED.iter().any(|needle| compact.contains(needle))
 }
 
 fn state_for(declared: &[String], granted: &[String]) -> PluginState {
@@ -1025,6 +1079,19 @@ mod tests {
         assert!(valid_version("1.0.0"));
         assert!(!valid_version("1.0"));
         assert!(!valid_version("1.0.x"));
+    }
+
+    #[test]
+    fn stylesheet_safety() {
+        assert!(css_is_safe(".cm-lp-h3 { color: var(--accent-2); }"));
+        assert!(!css_is_safe("@import url(https://example.com/x.css);"));
+        assert!(!css_is_safe(
+            "body { background: url(https://example.com/x); }"
+        ));
+        assert!(!css_is_safe(
+            ".x { background: u\\72l(https://example.com/x); }"
+        ));
+        assert!(!css_is_safe(".x { behavior: url(x.htc); }"));
     }
 
     #[test]

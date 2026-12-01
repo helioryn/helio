@@ -123,7 +123,6 @@ pub struct ParsedNote {
 pub fn parse(rel_path: &str, src: &str) -> ParsedNote {
     let (frontmatter, body_src, body_offset) = split_frontmatter(src);
     let lines = LineIndex::new(src);
-    let base_line = lines.line_of(body_offset);
 
     let mut out = ParsedNote {
         frontmatter,
@@ -173,7 +172,7 @@ pub fn parse(rel_path: &str, src: &str) -> ParsedNote {
                         heading_capture = Some(Heading {
                             level: heading_level(*level),
                             text: String::new(),
-                            line: base_line + lines.line_of(range.start),
+                            line: lines.line_of(body_offset + range.start),
                             block: String::new(),
                         });
                     }
@@ -181,14 +180,14 @@ pub fn parse(rel_path: &str, src: &str) -> ParsedNote {
                 match &tag {
                     Tag::Link { dest_url, .. } => {
                         if let Some(link) =
-                            markdown_link(dest_url, base_line + lines.line_of(range.start))
+                            markdown_link(dest_url, lines.line_of(body_offset + range.start))
                         {
                             out.links.push(link);
                         }
                     }
                     Tag::Image { dest_url, .. } => {
                         if let Some(mut link) =
-                            markdown_link(dest_url, base_line + lines.line_of(range.start))
+                            markdown_link(dest_url, lines.line_of(body_offset + range.start))
                         {
                             link.kind = LinkKind::Embed;
                             out.links.push(link);
@@ -216,7 +215,7 @@ pub fn parse(rel_path: &str, src: &str) -> ParsedNote {
                         range.end,
                         body_src,
                         &lines,
-                        base_line,
+                        body_offset,
                         &mut out.blocks,
                         &mut out.headings,
                         &mut out.links,
@@ -232,7 +231,7 @@ pub fn parse(rel_path: &str, src: &str) -> ParsedNote {
                     range.start,
                     body_src,
                     &lines,
-                    base_line,
+                    body_offset,
                     &mut out.blocks,
                     &mut out.headings,
                     &mut out.links,
@@ -244,7 +243,7 @@ pub fn parse(rel_path: &str, src: &str) -> ParsedNote {
                 out.blocks.push(Block {
                     ordinal: ord,
                     kind: BlockKind::Rule,
-                    line: base_line + lines.line_of(range.start),
+                    line: lines.line_of(body_offset + range.start),
                     id: block_id(&body_src[range.clone()]),
                     text_len: (range.end - range.start) as u32,
                 });
@@ -291,7 +290,7 @@ pub fn parse(rel_path: &str, src: &str) -> ParsedNote {
         body_src.len(),
         body_src,
         &lines,
-        base_line,
+        body_offset,
         &mut out.blocks,
         &mut out.headings,
         &mut out.links,
@@ -371,7 +370,7 @@ fn close_block(
     end: usize,
     src: &str,
     lines: &LineIndex,
-    base_line: u32,
+    body_offset: usize,
     blocks: &mut Vec<Block>,
     headings: &mut Vec<Heading>,
     links: &mut Vec<LinkRef>,
@@ -400,13 +399,13 @@ fn close_block(
             n += 1;
         }
     }
-    let line = base_line + lines.line_of(block.start);
+    let line = lines.line_of(body_offset + block.start);
 
     // Link scanning happens on the raw block source: pulldown-cmark splits
     // `[[Alpha]]` into `[`, `[`, `Alpha`, ... as inline text, so event-level
     // scanning cannot see a wiki link.
     if block.kind != BlockKind::Code && block.kind != BlockKind::Html {
-        scan_wikilinks(slice, block.start, base_line, lines, &id, links);
+        scan_wikilinks(slice, body_offset + block.start, lines, &id, links);
         scan_tags(slice, tags);
     }
 
@@ -546,7 +545,6 @@ fn frontmatter_tags(fm: &Frontmatter, inline: Vec<String>) -> Vec<String> {
 fn scan_wikilinks(
     slice: &str,
     abs_start: usize,
-    base_line: u32,
     lines: &LineIndex,
     block_id: &str,
     out: &mut Vec<LinkRef>,
@@ -564,7 +562,7 @@ fn scan_wikilinks(
             break;
         };
         let inner = &slice[inner_start..inner_start + rel_end];
-        let line = base_line + lines.line_of(abs_start + i);
+        let line = lines.line_of(abs_start + i);
         i = inner_start + rel_end + 2;
 
         if inner.is_empty() || inner.contains('\n') {
@@ -963,6 +961,15 @@ mod tests {
         assert_eq!(normalize_target("./A/B.md"), "A/B");
         assert_eq!(normalize_target("A\\B.md"), "A/B");
         assert_eq!(normalize_target("  A.md  "), "A");
+    }
+
+    #[test]
+    fn line_numbers_account_for_frontmatter() {
+        let src = "---\ntitle: X\n---\n\n# Heading\n\nSee [[Link]]\n";
+        let n = parse("x.md", src);
+        assert_eq!(n.headings[0].line, 4, "heading is on the fifth line");
+        assert_eq!(n.links[0].line, 6, "link is on the seventh line");
+        assert_eq!(n.blocks[0].line, 4);
     }
 
     #[test]

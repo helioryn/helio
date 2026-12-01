@@ -214,3 +214,80 @@ fn shared_folder_transport_carries_changes_both_ways() {
         .unwrap();
     assert_eq!(read(b_root, "note.md"), "# Note\n\nv1 plus B plus A\n");
 }
+
+#[test]
+fn deleting_a_file_locally_does_not_wipe_peers() {
+    let a_dir = tempfile::tempdir().unwrap();
+    let b_dir = tempfile::tempdir().unwrap();
+    let shared = tempfile::tempdir().unwrap();
+    let a_root = a_dir.path();
+    let b_root = b_dir.path();
+    let shared_dir = shared.path();
+    write(a_root, "note.md", "# Note\n\nkeep me\n");
+
+    let mut a = SyncEngine::open(a_root).unwrap();
+    let mut a_index = index(a_root);
+    a.sync_folder(shared_dir, &mut a_index, &id_list(&["note.md"]))
+        .unwrap();
+    let mut b = SyncEngine::open(b_root).unwrap();
+    let mut b_index = index(b_root);
+    b.sync_folder(shared_dir, &mut b_index, &[]).unwrap();
+    assert_eq!(read(b_root, "note.md"), "# Note\n\nkeep me\n");
+
+    // Deletion sync is not implemented. A local delete must not turn into an
+    // empty update that erases the note on the other device.
+    fs::remove_file(a_root.join("note.md")).unwrap();
+    a.sync_folder(shared_dir, &mut a_index, &id_list(&["note.md"]))
+        .unwrap();
+    b.sync_folder(shared_dir, &mut b_index, &id_list(&["note.md"]))
+        .unwrap();
+    assert_eq!(read(b_root, "note.md"), "# Note\n\nkeep me\n");
+}
+
+#[test]
+fn fresh_replica_refuses_to_clobber_local_content() {
+    let a_dir = tempfile::tempdir().unwrap();
+    let b_dir = tempfile::tempdir().unwrap();
+    let a_root = a_dir.path();
+    let b_root = b_dir.path();
+    write(a_root, "note.md", "# From peer\n");
+    let mut a = SyncEngine::open(a_root).unwrap();
+    let bundle = a
+        .export_updates(&id_list(&["note.md"]), &HashMap::new())
+        .unwrap();
+
+    write(b_root, "note.md", "# Local edit\n");
+    let mut b = SyncEngine::open(b_root).unwrap();
+    let mut b_index = index(b_root);
+    let error = b
+        .import(&bundle, &mut b_index)
+        .expect_err("must refuse to clobber");
+    assert!(error.to_string().contains("refusing"), "{error}");
+    assert_eq!(read(b_root, "note.md"), "# Local edit\n");
+}
+
+#[test]
+fn sync_ignores_paths_outside_the_vault() {
+    let a_dir = tempfile::tempdir().unwrap();
+    let b_dir = tempfile::tempdir().unwrap();
+    let a_root = a_dir.path();
+    let b_root = b_dir.path();
+    write(a_root, "note.md", "# Note\n");
+    let mut a = SyncEngine::open(a_root).unwrap();
+    let bundle = a
+        .export_updates(&id_list(&["note.md"]), &HashMap::new())
+        .unwrap();
+
+    let mut evil = bundle.clone();
+    evil.notes[0].path = "../escape.md".to_string();
+    let mut b = SyncEngine::open(b_root).unwrap();
+    let mut b_index = index(b_root);
+    let report = b.import(&evil, &mut b_index).unwrap();
+    assert!(report.merged.is_empty());
+    assert!(!b_root.parent().unwrap().join("escape.md").exists());
+
+    let mut hidden = bundle;
+    hidden.notes[0].path = ".helio/index.sqlite".to_string();
+    let report = b.import(&hidden, &mut b_index).unwrap();
+    assert!(report.merged.is_empty());
+}

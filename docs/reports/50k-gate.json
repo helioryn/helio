@@ -527,7 +527,7 @@
       "p95_ms": 17.341416,
       "max_ms": 17.341416,
       "rss_peak_mb": 59.921875,
-      "vault": "/Users/btaylor/Projects/1-Helio/bench/vaults/50k"
+      "vault": "./bench/vaults/50k"
     },
     {
       "queries": [
@@ -689,7 +689,7 @@
       "p95_ms": 16.772,
       "max_ms": 16.772,
       "rss_peak_mb": 60.296875,
-      "vault": "/Users/btaylor/Projects/1-Helio/bench/vaults/50k"
+      "vault": "./bench/vaults/50k"
     },
     {
       "queries": [
@@ -851,7 +851,7 @@
       "p95_ms": 16.681042,
       "max_ms": 16.681042,
       "rss_peak_mb": 60.1875,
-      "vault": "/Users/btaylor/Projects/1-Helio/bench/vaults/50k"
+      "vault": "./bench/vaults/50k"
     }
   ]
 }

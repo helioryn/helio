@@ -34,6 +34,21 @@ jobs:
       - name: Tests
         run: cargo test --workspace
 
+  audit:
+    name: dependency audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+      - name: Audit the workspace
+        run: cargo audit --file Cargo.lock
+      - name: Audit the desktop shell
+        run: cargo audit --file apps/desktop/src-tauri/Cargo.lock
+
   app-check:
     name: desktop app (check)
     runs-on: macos-latest

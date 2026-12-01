@@ -429,7 +429,7 @@
     "p95_ms": 5.596708,
     "max_ms": 5.596708,
     "rss_peak_mb": 307.703125,
-    "vault": "/Users/btaylor/Projects/1-Helio/bench/vaults/1000"
+    "vault": "./bench/vaults/1000"
   },
   "incremental_ms": 3.328167,
   "notes": 1009,

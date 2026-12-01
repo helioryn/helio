@@ -40,10 +40,31 @@ days. Credit is offered unless you prefer otherwise.
   - Grants are per compendium. A plugin update that adds a capability requires
     re-consent. Capability checks and denials are appended to
     `.helio/plugins/audit.log`.
+  - Reads and writes are limited to watched notes inside the vault. `..`,
+    hidden/internal directories (including `.helio`) and symlinked paths are
+    refused and audited. Stylesheets may not load remote resources (`@import`,
+    `url()`) or scriptable CSS.
+- **The webview runs under a Content-Security-Policy** that blocks remote
+  scripts, objects, frames and form posts, and limits connections to IPC and the
+  local dev server. Inline style is permitted for CodeMirror and granted plugin
+  styles; inline script is permitted for the theme bootstrap. There is no
+  untrusted HTML sink: note text is rendered as text and search snippets are
+  escaped.
 - **Sync state is local.** The shared-folder transport writes JSON snapshots of
   CRDT state; it is **not end-to-end encrypted**. Anyone with access to that
   folder can read it. E2EE is planned for the hosted relay, not claimed for the
   folder transport.
+
+## Dependency advisories
+
+`cargo audit` reports **no known vulnerabilities** in either lockfile. It does
+report warning-level advisories for `heapless` (0.7 via wasmtime's Cranelift /
+postcard, 0.8 via Loro) and the unmaintained `atomic-polyfill`; those are
+upstream internals, not code we call directly, and were not assessed as reachable
+through Helio's use of those libraries. `chrono` was removed from `helio-core` (replaced by
+`jiff`); it can still appear in the desktop shell's lockfile through Tauri's
+build tooling (`serde_with`), where it is not used at runtime. CI runs the audit
+on every push.
 
 ## Known limitations
 

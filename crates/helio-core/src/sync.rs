@@ -14,7 +14,7 @@
 
 use crate::error::{Error, Result};
 use crate::index::Index;
-use crate::vault::Vault;
+use crate::vault::{sanitize_rel, Vault};
 use loro::{ExportMode, LoroDoc, UpdateOptions, VersionVector};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -75,6 +75,9 @@ impl SyncEngine {
     /// Records a local edit. Call after the file has been written; the first
     /// call on a note seeds the CRDT from the file.
     pub fn record_edit(&mut self, rel: &str, contents: &str) -> Result<()> {
+        if !self.vault.is_watched_rel(rel) {
+            return Err(Error::Sync(format!("{rel} is not a watched note")));
+        }
         self.ensure_doc(rel, true)?;
         let doc = self.doc(rel)?;
         let text = doc.get_text(TEXT_KEY);
@@ -89,8 +92,16 @@ impl SyncEngine {
     /// Brings the CRDT in line with a file edited outside the app. Returns true
     /// if the document changed.
     pub fn reconcile(&mut self, rel: &str) -> Result<bool> {
+        if !self.vault.is_watched_rel(rel) {
+            return Err(Error::Sync(format!("{rel} is not a watched note")));
+        }
+        // A deleted local file must not be reconciled to empty: deletion sync is
+        // not implemented, and propagating emptiness would wipe the note on peers.
+        if !self.vault.root().join(rel).is_file() {
+            return Ok(false);
+        }
+        let contents = self.vault.read_checked(rel)?;
         self.ensure_doc(rel, true)?;
-        let contents = self.vault.read(rel).unwrap_or_default();
         let doc = self.doc(rel)?;
         let text = doc.get_text(TEXT_KEY);
         if text.to_string() == contents {
@@ -119,6 +130,9 @@ impl SyncEngine {
     ) -> Result<SyncBundle> {
         let mut bundle = SyncBundle::default();
         for rel in rels {
+            if !self.vault.is_watched_rel(rel) {
+                continue;
+            }
             if !self.vault.root().join(rel).is_file() && !self.docs.contains_key(rel) {
                 continue;
             }
@@ -150,32 +164,61 @@ impl SyncEngine {
             ..MergeReport::default()
         };
         for change in &bundle.notes {
-            let rel = change.path.as_str();
-            let had_state = self.sync_path(rel).is_file();
-            self.ensure_doc(rel, false)?;
+            // A bundle is untrusted input: a path from a peer must not escape the
+            // vault or target internal state.
+            let rel = match sanitize_rel(&change.path) {
+                Ok(rel) if self.vault.is_watched_rel(&rel) => rel,
+                _ => {
+                    eprintln!("sync: ignoring path outside the vault: {:?}", change.path);
+                    continue;
+                }
+            };
+            let had_state = self.sync_path(&rel).is_file();
+            let exists = self.vault.root().join(&rel).is_file();
+            let local = if exists {
+                match self.vault.read_checked(&rel) {
+                    Ok(text) => text,
+                    Err(_) => {
+                        eprintln!("sync: skipping unsafe path {rel}");
+                        continue;
+                    }
+                }
+            } else {
+                String::new()
+            };
+
+            self.ensure_doc(&rel, false)?;
             if had_state {
                 // Capture any edit made to the file since the last sync.
-                self.reconcile(rel)?;
+                self.reconcile(&rel)?;
             }
-            let doc = self.doc(rel)?;
+            let doc = self.doc(&rel)?;
             doc.import(&change.updates).map_err(sync_error)?;
             doc.commit();
             let merged = doc.get_text(TEXT_KEY).to_string();
-            self.persist(rel)?;
 
-            let exists = self.vault.root().join(rel).is_file();
-            let on_disk = self.vault.read(rel).unwrap_or_default();
+            // A replica that has never synced must not silently clobber content
+            // that exists only on this device. Refuse and leave the file intact.
+            if !had_state && exists && !local.is_empty() && merged != local {
+                self.docs.remove(&rel);
+                return Err(Error::Sync(format!(
+                    "refusing to overwrite {rel}: it has local content that is not in the sync state. Sync before editing, or remove the local file and sync again."
+                )));
+            }
+
+            self.persist(&rel)?;
+            let on_disk = if exists {
+                self.vault.read_checked(&rel).unwrap_or_default()
+            } else {
+                String::new()
+            };
             if !exists || merged != on_disk {
-                self.vault.write_file(rel, merged.as_bytes())?;
-                index.sync_paths(std::slice::from_ref(&rel.to_string()))?;
-                report.merged.push(rel.to_string());
+                self.vault.write_file(&rel, merged.as_bytes())?;
+                index.sync_paths(std::slice::from_ref(&rel))?;
+                report.merged.push(rel.clone());
             }
         }
         Ok(report)
-    }
-
-    pub fn replica_id(&self) -> u64 {
-        self.replica
     }
 
     /// One full pass against a shared folder: reconcile local edits, adopt peers,
@@ -238,6 +281,10 @@ impl SyncEngine {
     pub fn pull(&mut self, dir: &Path, index: &mut Index) -> Result<MergeReport> {
         let mut total = MergeReport::default();
         for path in self.peer_files(dir) {
+            if fs::metadata(&path).map(|m| m.len()).unwrap_or(0) > 128 * 1024 * 1024 {
+                eprintln!("sync: ignoring oversized peer state {}", path.display());
+                continue;
+            }
             let bytes = fs::read(&path)?;
             let bundle: SyncBundle = serde_json::from_slice(&bytes).map_err(sync_error)?;
             let report = self.import(&bundle, index)?;
@@ -295,7 +342,11 @@ impl SyncEngine {
             let doc = LoroDoc::new();
             doc.set_peer_id(self.replica).map_err(sync_error)?;
             if seed_from_file {
-                let contents = self.vault.read(rel).unwrap_or_default();
+                let contents = if self.vault.root().join(rel).is_file() {
+                    self.vault.read_checked(rel)?
+                } else {
+                    String::new()
+                };
                 if !contents.is_empty() {
                     doc.get_text(TEXT_KEY)
                         .insert(0, &contents)
