@@ -75,6 +75,7 @@ interface Shell {
   saveState: HTMLElement;
   previewToggle: HTMLButtonElement;
   deleteNote: HTMLButtonElement;
+  renameNote: HTMLButtonElement;
   graphPanel: HTMLElement;
   graphCanvas: HTMLElement;
   graphHint: HTMLElement;
@@ -96,6 +97,9 @@ interface Shell {
   confirm: HTMLElement;
   confirmTitle: HTMLElement;
   confirmBody: HTMLElement;
+  confirmField: HTMLElement;
+  confirmLabel: HTMLElement;
+  confirmInput: HTMLInputElement;
   confirmAccept: HTMLButtonElement;
   confirmCancel: HTMLButtonElement;
 }
@@ -144,7 +148,7 @@ let saveTimer: number | undefined;
 let searchTimer: number | undefined;
 let vaultTimer: number | undefined;
 let pendingVaultPaths = new Set<string>();
-let confirmResolve: ((ok: boolean) => void) | null = null;
+let confirmResolve: ((value: string | null) => void) | null = null;
 let confirmReturnFocus: HTMLElement | null = null;
 
 let hits: SearchHit[] = [];
@@ -400,6 +404,14 @@ function shellTemplate(): string {
             title="Live preview: hide Markdown syntax outside the current line"
           >Preview</button>
           <button
+            class="ghost-btn rename-btn"
+            data-action="rename-note"
+            data-ref="renameNote"
+            title="Rename or move note"
+            aria-label="Rename or move note"
+            disabled
+          >Rename</button>
+          <button
             class="ghost-btn danger-btn"
             data-action="delete-note"
             data-ref="deleteNote"
@@ -480,6 +492,10 @@ function shellTemplate(): string {
       <div class="confirm-box" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
         <h2 id="confirm-title" data-ref="confirmTitle"></h2>
         <p data-ref="confirmBody"></p>
+        <label class="confirm-field" data-ref="confirmField" hidden>
+          <span data-ref="confirmLabel"></span>
+          <input data-ref="confirmInput" type="text" spellcheck="false" autocomplete="off" />
+        </label>
         <div class="confirm-actions">
           <button class="btn" data-ref="confirmCancel" data-action="confirm-cancel">Cancel</button>
           <button class="btn danger" data-ref="confirmAccept" data-action="confirm-accept">Delete</button>
@@ -510,6 +526,7 @@ function renderShell(): void {
     saveState: ref(root, "saveState"),
     previewToggle: ref(root, "previewToggle"),
     deleteNote: ref(root, "deleteNote"),
+    renameNote: ref(root, "renameNote"),
     graphPanel: ref(root, "graphPanel"),
     graphCanvas: ref(root, "graphCanvas"),
     graphHint: ref(root, "graphHint"),
@@ -531,6 +548,9 @@ function renderShell(): void {
     confirm: ref(root, "confirm"),
     confirmTitle: ref(root, "confirmTitle"),
     confirmBody: ref(root, "confirmBody"),
+    confirmField: ref(root, "confirmField"),
+    confirmLabel: ref(root, "confirmLabel"),
+    confirmInput: ref(root, "confirmInput"),
     confirmAccept: ref(root, "confirmAccept"),
     confirmCancel: ref(root, "confirmCancel"),
   };
@@ -607,6 +627,9 @@ function renderShell(): void {
         break;
       case "delete-note":
         void deleteCurrentNote();
+        break;
+      case "rename-note":
+        void renameCurrentNote();
         break;
       case "confirm-cancel":
         closeConfirm(false);
@@ -948,6 +971,7 @@ function setEmpty(empty: boolean): void {
 function updateNoteActions(): void {
   if (!shell) return;
   shell.deleteNote.disabled = current === null;
+  shell.renameNote.disabled = current === null;
 }
 
 function onEditorChange(): void {
@@ -996,30 +1020,65 @@ async function askConfirm(
   body: string,
   acceptLabel: string,
 ): Promise<boolean> {
-  if (!shell) return false;
-  // A second request replaces the first safely; the first resolves false.
+  const value = await askModal(title, body, acceptLabel, null);
+  return value !== null;
+}
+
+async function askText(
+  title: string,
+  body: string,
+  label: string,
+  initial: string,
+  acceptLabel: string,
+): Promise<string | null> {
+  return askModal(title, body, acceptLabel, { label, initial });
+}
+
+function askModal(
+  title: string,
+  body: string,
+  acceptLabel: string,
+  field: { label: string; initial: string } | null,
+): Promise<string | null> {
+  if (!shell) return Promise.resolve(null);
+  // A second request replaces the first safely; the first resolves cancelled.
   if (confirmResolve) closeConfirm(false);
   confirmReturnFocus =
     document.activeElement instanceof HTMLElement ? document.activeElement : null;
   shell.confirmTitle.textContent = title;
   shell.confirmBody.textContent = body;
+  shell.confirmBody.hidden = body.length === 0;
   shell.confirmAccept.textContent = acceptLabel;
+  shell.confirmField.hidden = field === null;
+  if (field) {
+    shell.confirmLabel.textContent = field.label;
+    shell.confirmInput.value = field.initial;
+  } else {
+    shell.confirmInput.value = "";
+  }
   shell.confirm.hidden = false;
-  shell.confirmCancel.focus();
+  if (field) {
+    shell.confirmInput.focus();
+    shell.confirmInput.select();
+  } else {
+    shell.confirmCancel.focus();
+  }
   return new Promise((resolve) => {
     confirmResolve = resolve;
   });
 }
 
-function closeConfirm(ok: boolean): void {
+function closeConfirm(accept: boolean): void {
   if (!shell) return;
   const resolve = confirmResolve;
   confirmResolve = null;
+  const field = !shell.confirmField.hidden;
+  const value = accept ? (field ? shell.confirmInput.value.trim() : "") : null;
   shell.confirm.hidden = true;
   const restore = confirmReturnFocus;
   confirmReturnFocus = null;
   if (restore && restore.isConnected) restore.focus();
-  resolve?.(ok);
+  resolve?.(value);
 }
 
 async function deleteCurrentNote(): Promise<void> {
@@ -1075,6 +1134,60 @@ async function undoDelete(trashId: string, title: string): Promise<void> {
     void refreshStats();
   } catch (error) {
     toast(`Could not restore “${title}”: ${message(error)}`);
+  }
+}
+
+async function renameCurrentNote(): Promise<void> {
+  if (!current) return;
+  const from = current.path;
+  const title = current.title;
+
+  if (dirty) await saveNow();
+  if (dirty) {
+    toast("The note still has unsaved changes, so it was not moved.");
+    return;
+  }
+
+  const proposed = await askText(
+    `Rename or move “${title}”`,
+    "Edit the full path. Folders are created when needed; an existing note is never overwritten.",
+    "Path",
+    from,
+    "Rename",
+  );
+  if (proposed === null) return;
+  const to = proposed.trim().replace(/\\/g, "/");
+  if (!to || to === from) return;
+  if (!to.toLowerCase().endsWith(".md")) {
+    toast("The path must end in .md");
+    return;
+  }
+
+  try {
+    const moved = await api.moveNote(from, to);
+    byPath.delete(from);
+    registerNote({ path: moved.path, title: moved.title }, true);
+    await openNote(moved.path);
+    void refreshStats();
+    toast(`Moved “${title}” to ${moved.path}.`, {
+      label: "Undo",
+      onAction: () => void undoMove(moved.path, from, title),
+    });
+  } catch (error) {
+    toast(`Could not move “${title}”: ${message(error)}`);
+  }
+}
+
+async function undoMove(from: string, to: string, title: string): Promise<void> {
+  try {
+    const moved = await api.moveNote(from, to);
+    byPath.delete(from);
+    registerNote({ path: moved.path, title: moved.title }, true);
+    await openNote(moved.path);
+    void refreshStats();
+    toast(`Moved “${title}” back to ${moved.path}.`);
+  } catch (error) {
+    toast(`Could not undo the move: ${message(error)}`);
   }
 }
 

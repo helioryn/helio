@@ -150,6 +150,8 @@ export const api = {
     invoke<SaveResult>("save_note", { path, contents }),
   deleteNote: (path: string) =>
     invoke<DeletedNote>("delete_note", { path }),
+  moveNote: (from: string, to: string) =>
+    invoke<NoteContent>("move_note", { from, to }),
   restoreNote: (trashId: string) =>
     invoke<NoteContent>("restore_note", { trashId }),
   createNote: (title: string, folder: string | null = null) =>

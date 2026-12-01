@@ -751,6 +751,18 @@ impl Index {
         Ok(trashed)
     }
 
+    /// Moves or renames a note and refreshes the index. The content hash lets
+    /// the index keep the note id, outbound links, tags and block ids.
+    pub fn move_note(&mut self, from: &str, to: &str) -> Result<String> {
+        let rel = self.vault.move_note(from, to)?;
+        if let Err(e) = self.sync(|_| {}) {
+            return Err(Error::Sync(format!(
+                "note moved to {rel}; index refresh failed: {e}"
+            )));
+        }
+        Ok(rel)
+    }
+
     /// Restores a trashed note and refreshes the index. A path collision is
     /// refused by the vault, so an existing note is never overwritten.
     pub fn restore_note(&mut self, id: &str) -> Result<String> {

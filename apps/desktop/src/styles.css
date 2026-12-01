@@ -1023,6 +1023,32 @@ kbd {
   margin-top: 20px;
 }
 
+.confirm-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 14px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.confirm-field[hidden] {
+  display: none;
+}
+.confirm-field input {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: 13px;
+}
+.confirm-field input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
 /* --------------------------------------------------------------- settings */
 
 .settings {
@@ -1409,6 +1435,9 @@ kbd {
     display: none;
   }
   .note-tools .danger-btn {
+    display: inline-flex;
+  }
+  .note-tools .rename-btn {
     display: inline-flex;
   }
   .note-path {

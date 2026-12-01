@@ -667,6 +667,36 @@ async fn delete_note(
     .map_err(|e| e.to_string())?
 }
 
+/// Moves or renames one note and returns its content at the new path.
+#[tauri::command]
+async fn move_note(
+    from: String,
+    to: String,
+    state: State<'_, AppState>,
+) -> Result<NoteContent, String> {
+    let session = state.session.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut guard = session.lock().map_err(|_| "compendium lock poisoned")?;
+        let s = guard.as_mut().ok_or("no compendium is open")?;
+        let rel = s.index.move_note(&from, &to).map_err(|e| e.to_string())?;
+        let row = s
+            .index
+            .note_by_path(&rel)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("moved note is not indexed: {rel}"))?;
+        let contents = s.vault.read(&row.path).map_err(|e| e.to_string())?;
+        let words = contents.split_whitespace().count() as u32;
+        Ok::<_, String>(NoteContent {
+            path: row.path,
+            title: row.title,
+            contents,
+            words,
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// Restores a trashed note and returns its content so the shell can open it.
 #[tauri::command]
 async fn restore_note(trash_id: String, state: State<'_, AppState>) -> Result<NoteContent, String> {
@@ -1008,6 +1038,7 @@ pub fn run() {
             read_note,
             save_note,
             delete_note,
+            move_note,
             restore_note,
             create_note,
             create_note_at,

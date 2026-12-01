@@ -520,6 +520,101 @@ impl Vault {
         Ok(root)
     }
 
+    /// Moves or renames a note without rewriting its bytes.
+    ///
+    /// A rename is a single same-filesystem `rename`: a crash leaves either the
+    /// old path or the new one, never a partial copy. An existing destination
+    /// (including a case-only variant on case-insensitive file systems) is
+    /// refused, so a move can never overwrite another note.
+    pub fn move_note(&self, from: &str, to: &str) -> Result<String> {
+        let from = sanitize_rel(from)?;
+        let to = sanitize_rel(to)?;
+        if !self.is_watched_rel(&from) || !self.is_watched_rel(&to) {
+            return Err(Error::InvalidPath(if self.is_watched_rel(&from) {
+                to
+            } else {
+                from
+            }));
+        }
+        if from == to {
+            return Err(Error::InvalidPath(to));
+        }
+
+        let source = self.root.join(&from);
+        let source_meta = std::fs::symlink_metadata(&source)?;
+        if source_meta.file_type().is_symlink() || !source_meta.is_file() {
+            return Err(Error::InvalidPath(from));
+        }
+        let canonical_root = self.root.canonicalize()?;
+        let canonical_source = source
+            .canonicalize()
+            .map_err(|_| Error::InvalidPath(from.clone()))?;
+        if !canonical_source.starts_with(&canonical_root) {
+            return Err(Error::InvalidPath(from));
+        }
+
+        let target = self.root.join(&to);
+        let same_file = std::fs::symlink_metadata(&target)
+            .ok()
+            .and_then(|meta| {
+                if meta.file_type().is_symlink() {
+                    None
+                } else {
+                    target.canonicalize().ok()
+                }
+            })
+            .map(|canonical| canonical == canonical_source)
+            .unwrap_or(false);
+        if std::fs::symlink_metadata(&target).is_ok() && !same_file {
+            return Err(Error::InvalidPath(format!(
+                "a note already exists at {to}; the move was not attempted"
+            )));
+        }
+
+        let parent = target
+            .parent()
+            .ok_or_else(|| Error::InvalidPath(to.clone()))?;
+        // Catch a case variant the exact path check cannot see on a
+        // case-insensitive file system; allow the source itself (case rename).
+        if let Some(name) = target.file_name() {
+            let wanted = name.to_string_lossy().to_lowercase();
+            if let Ok(entries) = std::fs::read_dir(parent) {
+                for entry in entries.flatten() {
+                    if entry.file_name().to_string_lossy().to_lowercase() == wanted
+                        && entry.path() != source
+                    {
+                        return Err(Error::InvalidPath(format!(
+                            "a note already exists at {to}; the move was not attempted"
+                        )));
+                    }
+                }
+            }
+        }
+
+        let mut existing = parent;
+        while !existing.exists() {
+            existing = existing
+                .parent()
+                .ok_or_else(|| Error::InvalidPath(to.clone()))?;
+        }
+        let canonical_existing = existing
+            .canonicalize()
+            .map_err(|_| Error::InvalidPath(to.clone()))?;
+        if !canonical_existing.starts_with(&canonical_root) {
+            return Err(Error::InvalidPath(to));
+        }
+        std::fs::create_dir_all(parent)?;
+        let canonical_parent = parent
+            .canonicalize()
+            .map_err(|_| Error::InvalidPath(to.clone()))?;
+        if !canonical_parent.starts_with(&canonical_root) {
+            return Err(Error::InvalidPath(to));
+        }
+
+        std::fs::rename(&source, &target)?;
+        Ok(to)
+    }
+
     pub fn read(&self, rel: &str) -> Result<String> {
         self.read_file(&self.root.join(rel))
     }

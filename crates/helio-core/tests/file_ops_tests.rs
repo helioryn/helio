@@ -232,3 +232,120 @@ fn delete_preserves_bytes_that_are_not_valid_utf8() {
     assert!(!root.join("note.md").exists());
     assert_eq!(fs::read(&trashed.trash_path).unwrap(), body);
 }
+
+#[test]
+fn move_preserves_bytes_identity_links_and_search() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let body = "---\r\ntitle: Café\r\n---\r\n\r\n# Café\r\n\r\nQuartzite.\r\n";
+    write(root, "Notes/Alpha.md", body);
+    write(root, "Index.md", "See [[Café]].\n");
+
+    let mut index = open(root);
+    let before = index.note_by_path("Notes/Alpha.md").unwrap().unwrap();
+    let original = fs::read(root.join("Notes/Alpha.md")).unwrap();
+
+    let rel = index
+        .move_note("Notes/Alpha.md", "Archive/Alpha.md")
+        .unwrap();
+    assert_eq!(rel, "Archive/Alpha.md");
+    assert!(!root.join("Notes/Alpha.md").exists());
+    assert_eq!(fs::read(root.join(&rel)).unwrap(), original);
+
+    let after = index.note_by_path(&rel).unwrap().unwrap();
+    assert_eq!(after.id, before.id, "the note id and its children survive");
+    assert_eq!(index.backlinks(&rel).unwrap().len(), 1);
+    assert_eq!(
+        index.search(&SearchQuery::new("quartzite")).unwrap().len(),
+        1
+    );
+    assert_eq!(index.note_count().unwrap(), 2);
+}
+
+#[test]
+fn move_refuses_existing_and_case_variant_destinations() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(root, "A.md", "# A\n");
+    write(root, "B.md", "# B\n");
+
+    let mut index = open(root);
+    assert!(index.move_note("A.md", "B.md").is_err());
+    assert!(index.move_note("A.md", "b.md").is_err());
+    assert_eq!(fs::read_to_string(root.join("A.md")).unwrap(), "# A\n");
+    assert_eq!(fs::read_to_string(root.join("B.md")).unwrap(), "# B\n");
+}
+
+#[test]
+fn move_refuses_escaping_hidden_internal_and_non_note_paths() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(root, "note.md", "safe");
+    let mut index = open(root);
+
+    for bad in [
+        "../outside.md",
+        "a/../../outside.md",
+        "/tmp/outside.md",
+        "C:/outside.md",
+        ".hidden.md",
+        ".hidden/note.md",
+        ".helio/index.sqlite",
+        ".obsidian/note.md",
+        "notes.txt",
+        "",
+    ] {
+        assert!(index.move_note("note.md", bad).is_err(), "dest {bad}");
+        assert!(index.move_note(bad, "other.md").is_err(), "source {bad}");
+        assert!(root.join("note.md").exists(), "{bad} moved the note");
+    }
+    assert!(index.move_note("note.md", "note.md").is_err());
+    assert!(root.join("note.md").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn move_refuses_symlinked_sources_and_parents() {
+    use std::os::unix::fs::symlink;
+
+    let dir = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(root, "note.md", "safe");
+    fs::write(outside.path().join("secret.md"), "secret").unwrap();
+    symlink(outside.path().join("secret.md"), root.join("evil.md")).unwrap();
+    symlink(outside.path(), root.join("Link")).unwrap();
+
+    let mut index = open(root);
+    assert!(index.move_note("evil.md", "moved.md").is_err());
+    assert!(index.move_note("note.md", "Link/moved.md").is_err());
+    assert!(root.join("note.md").exists());
+    assert!(!outside.path().join("moved.md").exists());
+}
+
+#[test]
+fn move_leaves_the_note_when_the_parent_is_not_a_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(root, "note.md", "safe");
+    fs::write(root.join("Blocked"), "not a directory").unwrap();
+
+    let mut index = open(root);
+    assert!(index.move_note("note.md", "Blocked/note.md").is_err());
+    assert_eq!(fs::read_to_string(root.join("note.md")).unwrap(), "safe");
+}
+
+#[test]
+fn move_allows_a_case_only_rename() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(root, "Alpha.md", "# Alpha\n");
+
+    let mut index = open(root);
+    index.move_note("Alpha.md", "alpha.md").unwrap();
+    assert_eq!(index.note_count().unwrap(), 1);
+    assert_eq!(
+        fs::read_to_string(root.join("alpha.md")).unwrap(),
+        "# Alpha\n"
+    );
+}
