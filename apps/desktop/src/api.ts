@@ -45,6 +45,12 @@ export interface DeletedNote {
   trash_id: string;
 }
 
+export interface BackupReport {
+  root: string;
+  files: number;
+  bytes: number;
+}
+
 export interface SearchHit {
   path: string;
   title: string;
@@ -154,6 +160,10 @@ export const api = {
     invoke<NoteContent>("move_note", { from, to }),
   restoreNote: (trashId: string) =>
     invoke<NoteContent>("restore_note", { trashId }),
+  backupCompendium: (destination: string) =>
+    invoke<BackupReport>("backup_compendium", { destination }),
+  restoreCompendium: (source: string, destination: string) =>
+    invoke<VaultInfo>("restore_compendium", { source, destination }),
   createNote: (title: string, folder: string | null = null) =>
     invoke<NoteContent>("create_note", { title, folder }),
   createFolder: (path: string) => invoke<string>("create_folder", { path }),

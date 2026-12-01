@@ -50,6 +50,13 @@ function formatNumber(n: number): string {
   return n.toLocaleString("en-US");
 }
 
+function formatBytes(n: number): string {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
 /** Escapes everything, then restores only the mark tags the index emits. */
 function snippetHtml(snippet: string): string {
   return snippet
@@ -1817,6 +1824,29 @@ function renderSettings(): void {
     }
   }
 
+  const backups = isMobilePreview ? null : section("Backup");
+  if (backups) {
+    const backupButton = h("button", "settings-btn", "Back up now…");
+    backupButton.type = "button";
+    backupButton.addEventListener("click", () => void backupCompendium());
+    row(
+      backups,
+      "Create a backup",
+      backupButton,
+      "A verified folder with notes, attachments, plugin grants and sync state. The disposable index and trash are excluded.",
+    );
+
+    const restoreButton = h("button", "settings-btn", "Restore…");
+    restoreButton.type = "button";
+    restoreButton.addEventListener("click", () => void restoreCompendium());
+    row(
+      backups,
+      "Restore",
+      restoreButton,
+      "Verifies every checksum and restores into an empty folder. An existing note is never overwritten.",
+    );
+  }
+
   const compendium = section("Compendium");
   const pathBlock = h("div", "settings-control settings-path-block");
   pathBlock.append(h("span", "settings-path", info.root));
@@ -1881,6 +1911,54 @@ async function rebuildIndex(): Promise<void> {
   } catch (error) {
     renderWelcome(message(error));
     toast(message(error));
+  }
+}
+
+async function backupCompendium(): Promise<void> {
+  try {
+    const picked = await openDialog({
+      directory: true,
+      multiple: false,
+      title: "Choose where to save the backup",
+    });
+    if (typeof picked !== "string" || !picked) return;
+    const report = await api.backupCompendium(picked);
+    toast(
+      `Backed up ${formatNumber(report.files)} files (${formatBytes(report.bytes)}) to ${report.root}.`,
+    );
+  } catch (error) {
+    toast(`Backup failed: ${message(error)}`);
+  }
+}
+
+async function restoreCompendium(): Promise<void> {
+  try {
+    const source = await openDialog({
+      directory: true,
+      multiple: false,
+      title: "Choose a Helio backup",
+    });
+    if (typeof source !== "string" || !source) return;
+    const destination = await openDialog({
+      directory: true,
+      multiple: false,
+      title: "Choose an empty folder for the restored compendium",
+    });
+    if (typeof destination !== "string" || !destination) return;
+
+    const confirmed = await askConfirm(
+      "Restore this backup?",
+      `Helio will verify every file, restore into ${destination}, and open the restored compendium. The destination must be empty.`,
+      "Restore",
+    );
+    if (!confirmed) return;
+
+    const restored = await api.restoreCompendium(source, destination);
+    closeSettings();
+    await enterVault(restored);
+    toast(`Restored ${formatNumber(restored.notes.length)} notes.`);
+  } catch (error) {
+    toast(`Restore failed: ${message(error)}`);
   }
 }
 
