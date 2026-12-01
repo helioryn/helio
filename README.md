@@ -232,7 +232,11 @@ independently initialise from the same file have distinct operation histories,
 and merging them would duplicate text. The first sync adopts the peer's
 snapshots; edits made before that adoption are not merged.
 
-Deletions are not synchronised yet, and neither is attachment content.
+Deletions and renames are not synchronised. Deleting a file locally is not
+propagated (and no longer wipes peers); renaming changes the sync path, so the
+old CRDT state is orphaned and the new path starts fresh. Attachment content is
+not synchronised either. If a device edited a note before its first sync, the
+merge refuses to overwrite it and reports an error rather than losing the edit.
 
 ## Plugins
 
