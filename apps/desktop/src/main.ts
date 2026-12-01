@@ -1526,41 +1526,41 @@ function renderSettings(): void {
 
   const sync = isMobilePreview ? null : section("Sync");
   if (sync) {
-  const syncTarget = h("div", "settings-control settings-path-block");
-  syncTarget.append(
-    h("span", "settings-path", prefs.syncFolder || "No folder chosen"),
-  );
-  const choose = h("button", "settings-btn", "Choose…");
-  choose.type = "button";
-  choose.addEventListener("click", () => void chooseSyncFolder());
-  syncTarget.append(choose);
-  row(
-    sync,
-    "Shared folder",
-    syncTarget,
-    "A folder both devices can see: iCloud, Dropbox, a network drive. Notes stay Markdown; snapshots are JSON.",
-  );
+    const syncTarget = h("div", "settings-control settings-path-block");
+    syncTarget.append(
+      h("span", "settings-path", prefs.syncFolder || "No folder chosen"),
+    );
+    const choose = h("button", "settings-btn", "Choose…");
+    choose.type = "button";
+    choose.addEventListener("click", () => void chooseSyncFolder());
+    syncTarget.append(choose);
+    row(
+      sync,
+      "Shared folder",
+      syncTarget,
+      "A folder both devices can see: iCloud, Dropbox, a network drive. Notes stay Markdown; snapshots are JSON.",
+    );
 
-  const syncNowButton = h("button", "settings-btn", "Sync now");
-  syncNowButton.type = "button";
-  syncNowButton.disabled = !prefs.syncFolder;
-  syncNowButton.addEventListener("click", () => void runSync());
-  row(
-    sync,
-    "Run a sync",
-    syncNowButton,
-    lastSyncReport
-      ? `Last: ${lastSyncReport.pulled} pulled · ${lastSyncReport.pushed} pushed`
-      : "Pulls peers, merges, then publishes this replica.",
-  );
-  if (lastSyncReport && lastSyncReport.merged.length > 0) {
-    const mergedList = h("div", "plugin-audit");
-    mergedList.append(h("div", "plugin-audit-title", "Merged notes"));
-    for (const path of lastSyncReport.merged.slice(0, 8)) {
-      mergedList.append(h("div", "", path));
+    const syncNowButton = h("button", "settings-btn", "Sync now");
+    syncNowButton.type = "button";
+    syncNowButton.disabled = !prefs.syncFolder;
+    syncNowButton.addEventListener("click", () => void runSync());
+    row(
+      sync,
+      "Run a sync",
+      syncNowButton,
+      lastSyncReport
+        ? `Last: ${lastSyncReport.pulled} pulled · ${lastSyncReport.pushed} pushed`
+        : "Pulls peers, merges, then publishes this replica.",
+    );
+    if (lastSyncReport && lastSyncReport.merged.length > 0) {
+      const mergedList = h("div", "plugin-audit");
+      mergedList.append(h("div", "plugin-audit-title", "Merged notes"));
+      for (const path of lastSyncReport.merged.slice(0, 8)) {
+        mergedList.append(h("div", "", path));
+      }
+      sync.append(mergedList);
     }
-    sync.append(mergedList);
-  }
   }
 
   const compendium = section("Compendium");
