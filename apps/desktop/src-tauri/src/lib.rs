@@ -79,6 +79,19 @@ struct SaveResult {
 }
 
 #[derive(Serialize, Clone)]
+struct DeletedNoteDto {
+    path: String,
+    trash_id: String,
+}
+
+#[derive(Serialize, Clone)]
+struct BackupDto {
+    root: String,
+    files: u64,
+    bytes: u64,
+}
+
+#[derive(Serialize, Clone)]
 struct SearchHitDto {
     path: String,
     title: String,
@@ -507,6 +520,55 @@ async fn sync_now(folder: String, state: State<'_, AppState>) -> Result<SyncRepo
     .map_err(|e| e.to_string())?
 }
 
+/// Creates a verified backup directory under the chosen parent folder.
+#[tauri::command]
+async fn backup_compendium(
+    destination: String,
+    state: State<'_, AppState>,
+) -> Result<BackupDto, String> {
+    let session = state.session.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let guard = session.lock().map_err(|_| "compendium lock poisoned")?;
+        let s = guard.as_ref().ok_or("no compendium is open")?;
+        let report = helio_core::backup::create(&s.vault, Path::new(&destination))
+            .map_err(|e| e.to_string())?;
+        Ok::<_, String>(BackupDto {
+            root: report.root.display().to_string(),
+            files: report.files,
+            bytes: report.bytes,
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Restores a verified backup into a clean location and opens it.
+#[tauri::command]
+async fn restore_compendium(
+    source: String,
+    destination: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<VaultInfo, String> {
+    {
+        let guard = state
+            .session
+            .lock()
+            .map_err(|_| "compendium lock poisoned")?;
+        if guard.is_none() {
+            return Err("no compendium is open".into());
+        }
+    }
+    let restore_to = destination.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        helio_core::backup::restore(Path::new(&source), Path::new(&restore_to))
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    open_vault(destination, app, state).await
+}
+
 /// Deletes and rebuilds the index for the open compendium. The index is
 /// disposable by design, so this is safe; the session and watcher are replaced
 /// with fresh ones.
@@ -635,6 +697,82 @@ async fn save_note(
             words: contents.split_whitespace().count() as u32,
             parsed: stats.notes_parsed,
             title,
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Moves one note to the recoverable trash and refreshes the index.
+#[tauri::command]
+async fn delete_note(
+    path: String,
+    state: State<'_, AppState>,
+) -> Result<DeletedNoteDto, String> {
+    let session = state.session.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut guard = session.lock().map_err(|_| "compendium lock poisoned")?;
+        let s = guard.as_mut().ok_or("no compendium is open")?;
+        let trashed = s.index.delete_note(&path).map_err(|e| e.to_string())?;
+        Ok::<_, String>(DeletedNoteDto {
+            path: trashed.original_rel,
+            trash_id: trashed.id,
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Moves or renames one note and returns its content at the new path.
+#[tauri::command]
+async fn move_note(
+    from: String,
+    to: String,
+    state: State<'_, AppState>,
+) -> Result<NoteContent, String> {
+    let session = state.session.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut guard = session.lock().map_err(|_| "compendium lock poisoned")?;
+        let s = guard.as_mut().ok_or("no compendium is open")?;
+        let rel = s.index.move_note(&from, &to).map_err(|e| e.to_string())?;
+        let row = s
+            .index
+            .note_by_path(&rel)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("moved note is not indexed: {rel}"))?;
+        let contents = s.vault.read(&row.path).map_err(|e| e.to_string())?;
+        let words = contents.split_whitespace().count() as u32;
+        Ok::<_, String>(NoteContent {
+            path: row.path,
+            title: row.title,
+            contents,
+            words,
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Restores a trashed note and returns its content so the shell can open it.
+#[tauri::command]
+async fn restore_note(trash_id: String, state: State<'_, AppState>) -> Result<NoteContent, String> {
+    let session = state.session.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut guard = session.lock().map_err(|_| "compendium lock poisoned")?;
+        let s = guard.as_mut().ok_or("no compendium is open")?;
+        let rel = s.index.restore_note(&trash_id).map_err(|e| e.to_string())?;
+        let row = s
+            .index
+            .note_by_path(&rel)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("restored note is not indexed: {rel}"))?;
+        let contents = s.vault.read(&row.path).map_err(|e| e.to_string())?;
+        let words = contents.split_whitespace().count() as u32;
+        Ok::<_, String>(NoteContent {
+            path: row.path,
+            title: row.title,
+            contents,
+            words,
         })
     })
     .await
@@ -946,15 +1084,23 @@ async fn vault_stats(state: State<'_, AppState>) -> Result<StatsDto, String> {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(AppState::default())
         .invoke_handler(tauri::generate_handler![
             open_vault,
             rebuild_index,
+            backup_compendium,
+            restore_compendium,
             restore_vault,
             create_sample_vault,
             list_notes,
             read_note,
             save_note,
+            delete_note,
+            move_note,
+            restore_note,
             create_note,
             create_note_at,
             create_folder,

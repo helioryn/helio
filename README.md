@@ -75,6 +75,12 @@ The desktop shell (`apps/desktop`) is a Tauri 2 window over the same core:
   reconcile in place, without a full rescan.
 - First run offers a generated sample compendium; any Markdown folder —
   including an existing Obsidian vault — works.
+- **File operations:** rename or move a note by editing its path, and delete it
+  to a recoverable trash with confirmation and Undo. A collision is refused; a
+  note is never overwritten. The index and link graph update with the file.
+- **Backups:** Settings → Backup writes a verified folder of notes,
+  attachments, plugin grants and sync state, with a BLAKE3 manifest. Restore
+  verifies every file and writes into a clean location only.
 - **Settings** (⌘,): theme, editor font/size/measure, autosave delay, spellcheck,
   line numbers, default new-note folder, restore-last-note, index rebuild with
   progress, and an About section. Preferences stay on this machine.
@@ -91,9 +97,14 @@ The desktop shell (`apps/desktop`) is a Tauri 2 window over the same core:
 Clicking a wiki link opens the note; if it does not exist yet, Helio creates it
 at the path the link names. Attachments are recognised but not previewed.
 
-Not built yet: moving existing notes between folders, tabs, rename, the hosted
-relay and E2EE, real-time collaboration, the JS plugin tier,
-capture/import/export, mobile.
+Not built yet: tabs, split view, a properties UI, attachment preview,
+import/export, the hosted relay and E2EE, real-time collaboration, the JS plugin
+tier, and native mobile shells. Sync is experimental: deletion, rename and
+attachments are not synchronised.
+
+**Updates:** desktop builds use the signed Tauri updater; the Android preview
+checks GitHub Releases and opens the signed APK for install. See
+[`docs/UPDATES.md`](docs/UPDATES.md).
 
 ## Layout
 
@@ -108,6 +119,15 @@ apps/
 docs/
   STRATEGY.md       Research, wedges, architecture, licensing, build order.
   BENCHMARKS.md     How the numbers are produced and what they do not prove.
+  TECHNICAL_AUDIT.md       What exists, what is measured, what is missing.
+  SYNC_SAFETY.md           Sync guarantees, known failures, required design.
+  UPDATES.md               Platform update mechanisms and release pipeline.
+  PRODUCT_VISION.md        Identity, audience, philosophy, differentiation.
+  COMPETITIVE_ANALYSIS.md  Dated comparison with the major products.
+  PRODUCT_ROADMAP.md       P0–P4, with dependencies and release blockers.
+  SECURITY_AND_PRIVACY.md  Threat model, plugin permissions, encryption design.
+  COMMERCIAL_STRATEGY.md   Free/paid boundary, prices, unit economics.
+  RELEASE_READINESS.md     Platform, testing, signing and go/no-go status.
   assets/           Screenshots.
 prototype/
   macos-swiftui/    Pre-Tauri SwiftUI prototype, kept as a design reference.

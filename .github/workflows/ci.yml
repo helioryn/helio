@@ -70,9 +70,15 @@ jobs:
       - name: Build frontend
         working-directory: apps/desktop
         run: npm run build
-      - name: Check Tauri crate
+      - name: Test frontend
+        working-directory: apps/desktop
+        run: npm test
+      - name: Clippy Tauri crate
         working-directory: apps/desktop/src-tauri
-        run: cargo check
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Test Tauri crate
+        working-directory: apps/desktop/src-tauri
+        run: cargo test
 
   bench-smoke:
     name: bench smoke (1k)

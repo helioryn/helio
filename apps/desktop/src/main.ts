@@ -16,6 +16,14 @@ import {
 import { NoteEditor } from "./editor";
 import { renderGraph, type GraphNode } from "./graph";
 import { applyPrefs, loadPrefs, savePrefs, type Prefs } from "./prefs";
+import {
+  checkAndroidUpdate,
+  checkDesktopUpdate,
+  downloadAndroidUpdate,
+  installDesktopUpdate,
+  type AndroidUpdate,
+} from "./updates";
+import type { Update } from "@tauri-apps/plugin-updater";
 import "./styles.css";
 
 /* --------------------------------------------------------------- helpers */
@@ -50,6 +58,13 @@ function formatNumber(n: number): string {
   return n.toLocaleString("en-US");
 }
 
+function formatBytes(n: number): string {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
 /** Escapes everything, then restores only the mark tags the index emits. */
 function snippetHtml(snippet: string): string {
   return snippet
@@ -74,6 +89,8 @@ interface Shell {
   words: HTMLElement;
   saveState: HTMLElement;
   previewToggle: HTMLButtonElement;
+  deleteNote: HTMLButtonElement;
+  renameNote: HTMLButtonElement;
   graphPanel: HTMLElement;
   graphCanvas: HTMLElement;
   graphHint: HTMLElement;
@@ -92,6 +109,14 @@ interface Shell {
   progress: HTMLElement;
   progressFill: HTMLElement;
   progressLabel: HTMLElement;
+  confirm: HTMLElement;
+  confirmTitle: HTMLElement;
+  confirmBody: HTMLElement;
+  confirmField: HTMLElement;
+  confirmLabel: HTMLElement;
+  confirmInput: HTMLInputElement;
+  confirmAccept: HTMLButtonElement;
+  confirmCancel: HTMLButtonElement;
 }
 
 const appRoot = document.getElementById("app")!;
@@ -99,6 +124,8 @@ const toastHost = document.getElementById("toasts")!;
 /// The Android build is a preview: folder picking and the sync folder are
 /// desktop-only until SAF and a mobile sync transport exist.
 const isMobilePreview = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+const isAndroid = /Android/i.test(navigator.userAgent);
+const isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent);
 const isTouchDevice = window.matchMedia("(pointer: coarse)").matches;
 
 let prefs = loadPrefs();
@@ -138,6 +165,8 @@ let saveTimer: number | undefined;
 let searchTimer: number | undefined;
 let vaultTimer: number | undefined;
 let pendingVaultPaths = new Set<string>();
+let confirmResolve: ((value: string | null) => void) | null = null;
+let confirmReturnFocus: HTMLElement | null = null;
 
 let hits: SearchHit[] = [];
 let query = "";
@@ -203,6 +232,9 @@ async function boot(): Promise<void> {
   }
 
   bindGlobalKeys();
+  if (prefs.autoUpdate) {
+    window.setTimeout(() => void checkForUpdates(false), 5000);
+  }
 
   showSplash("Opening your compendium…");
   try {
@@ -391,6 +423,22 @@ function shellTemplate(): string {
             data-ref="previewToggle"
             title="Live preview: hide Markdown syntax outside the current line"
           >Preview</button>
+          <button
+            class="ghost-btn rename-btn"
+            data-action="rename-note"
+            data-ref="renameNote"
+            title="Rename or move note"
+            aria-label="Rename or move note"
+            disabled
+          >Rename</button>
+          <button
+            class="ghost-btn danger-btn"
+            data-action="delete-note"
+            data-ref="deleteNote"
+            title="Delete note"
+            aria-label="Delete note"
+            disabled
+          >Delete</button>
           <span class="save-state" data-ref="saveState">Ready</span>
         </div>
       </header>
@@ -459,6 +507,21 @@ function shellTemplate(): string {
         <footer class="settings-foot">Stored on this machine. No telemetry.</footer>
       </div>
     </div>
+
+    <div class="confirm" data-ref="confirm" hidden>
+      <div class="confirm-box" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
+        <h2 id="confirm-title" data-ref="confirmTitle"></h2>
+        <p data-ref="confirmBody"></p>
+        <label class="confirm-field" data-ref="confirmField" hidden>
+          <span data-ref="confirmLabel"></span>
+          <input data-ref="confirmInput" type="text" spellcheck="false" autocomplete="off" />
+        </label>
+        <div class="confirm-actions">
+          <button class="btn" data-ref="confirmCancel" data-action="confirm-cancel">Cancel</button>
+          <button class="btn danger" data-ref="confirmAccept" data-action="confirm-accept">Delete</button>
+        </div>
+      </div>
+    </div>
   </div>`;
 }
 
@@ -482,6 +545,8 @@ function renderShell(): void {
     words: ref(root, "words"),
     saveState: ref(root, "saveState"),
     previewToggle: ref(root, "previewToggle"),
+    deleteNote: ref(root, "deleteNote"),
+    renameNote: ref(root, "renameNote"),
     graphPanel: ref(root, "graphPanel"),
     graphCanvas: ref(root, "graphCanvas"),
     graphHint: ref(root, "graphHint"),
@@ -500,6 +565,14 @@ function renderShell(): void {
     progress: ref(root, "progress"),
     progressFill: ref(root, "progressFill"),
     progressLabel: ref(root, "progressLabel"),
+    confirm: ref(root, "confirm"),
+    confirmTitle: ref(root, "confirmTitle"),
+    confirmBody: ref(root, "confirmBody"),
+    confirmField: ref(root, "confirmField"),
+    confirmLabel: ref(root, "confirmLabel"),
+    confirmInput: ref(root, "confirmInput"),
+    confirmAccept: ref(root, "confirmAccept"),
+    confirmCancel: ref(root, "confirmCancel"),
   };
 
   shell.vaultName.textContent = info?.name ?? "Helio";
@@ -572,6 +645,18 @@ function renderShell(): void {
       case "settings-close":
         closeSettings();
         break;
+      case "delete-note":
+        void deleteCurrentNote();
+        break;
+      case "rename-note":
+        void renameCurrentNote();
+        break;
+      case "confirm-cancel":
+        closeConfirm(false);
+        break;
+      case "confirm-accept":
+        closeConfirm(true);
+        break;
     }
   });
 
@@ -582,6 +667,9 @@ function renderShell(): void {
   shell.paletteInput.addEventListener("keydown", onPaletteKey);
   shell.settings.addEventListener("mousedown", (event) => {
     if (event.target === shell!.settings) closeSettings();
+  });
+  shell.confirm.addEventListener("mousedown", (event) => {
+    if (event.target === shell!.confirm) closeConfirm(false);
   });
 
   renderList();
@@ -879,6 +967,7 @@ async function openNote(path: string, opts: { focus?: boolean } = {}): Promise<v
     renderList();
     renderHits();
     void loadRail(content.path);
+    updateNoteActions();
     if (opts.focus !== false && !isTouchDevice) editor.focus();
   } catch (error) {
     toast(`Could not open ${path}: ${message(error)}`);
@@ -896,6 +985,13 @@ function setEmpty(empty: boolean): void {
     shell.backlinks.replaceChildren();
     shell.outgoing.replaceChildren();
   }
+  updateNoteActions();
+}
+
+function updateNoteActions(): void {
+  if (!shell) return;
+  shell.deleteNote.disabled = current === null;
+  shell.renameNote.disabled = current === null;
 }
 
 function onEditorChange(): void {
@@ -934,6 +1030,184 @@ async function saveNow(): Promise<void> {
   } catch (error) {
     setSaveState("Save failed");
     toast(`Could not save: ${message(error)}`);
+  }
+}
+
+/* -------------------------------------------------------------- file ops */
+
+async function askConfirm(
+  title: string,
+  body: string,
+  acceptLabel: string,
+): Promise<boolean> {
+  const value = await askModal(title, body, acceptLabel, null);
+  return value !== null;
+}
+
+async function askText(
+  title: string,
+  body: string,
+  label: string,
+  initial: string,
+  acceptLabel: string,
+): Promise<string | null> {
+  return askModal(title, body, acceptLabel, { label, initial });
+}
+
+function askModal(
+  title: string,
+  body: string,
+  acceptLabel: string,
+  field: { label: string; initial: string } | null,
+): Promise<string | null> {
+  if (!shell) return Promise.resolve(null);
+  // A second request replaces the first safely; the first resolves cancelled.
+  if (confirmResolve) closeConfirm(false);
+  confirmReturnFocus =
+    document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  shell.confirmTitle.textContent = title;
+  shell.confirmBody.textContent = body;
+  shell.confirmBody.hidden = body.length === 0;
+  shell.confirmAccept.textContent = acceptLabel;
+  shell.confirmField.hidden = field === null;
+  if (field) {
+    shell.confirmLabel.textContent = field.label;
+    shell.confirmInput.value = field.initial;
+  } else {
+    shell.confirmInput.value = "";
+  }
+  shell.confirm.hidden = false;
+  if (field) {
+    shell.confirmInput.focus();
+    shell.confirmInput.select();
+  } else {
+    shell.confirmCancel.focus();
+  }
+  return new Promise((resolve) => {
+    confirmResolve = resolve;
+  });
+}
+
+function closeConfirm(accept: boolean): void {
+  if (!shell) return;
+  const resolve = confirmResolve;
+  confirmResolve = null;
+  const field = !shell.confirmField.hidden;
+  const value = accept ? (field ? shell.confirmInput.value.trim() : "") : null;
+  shell.confirm.hidden = true;
+  const restore = confirmReturnFocus;
+  confirmReturnFocus = null;
+  if (restore && restore.isConnected) restore.focus();
+  resolve?.(value);
+}
+
+async function deleteCurrentNote(): Promise<void> {
+  if (!current) return;
+  const path = current.path;
+  const title = current.title;
+
+  // Never delete with unsaved text: a failed save must abort the operation.
+  if (dirty) await saveNow();
+  if (dirty) {
+    toast("The note still has unsaved changes, so it was not deleted.");
+    return;
+  }
+
+  const confirmed = await askConfirm(
+    `Delete “${title}”?`,
+    "The note moves to the compendium trash and can be restored with Undo. No other note is overwritten.",
+    "Delete",
+  );
+  if (!confirmed) return;
+
+  try {
+    const trashed = await api.deleteNote(path);
+    byPath.delete(path);
+    rebuildIndexes();
+    if (current?.path === path) {
+      current = null;
+      dirty = false;
+      readOnly = false;
+      editor?.setValue("");
+      editor?.setReadOnly(false);
+      setEmpty(true);
+      document.title = "Helio";
+    }
+    renderList();
+    updateNoteActions();
+    void refreshStats();
+    toast(`Deleted “${title}”.`, {
+      label: "Undo",
+      onAction: () => void undoDelete(trashed.trash_id, title),
+    });
+  } catch (error) {
+    toast(`Could not delete “${title}”: ${message(error)}`);
+  }
+}
+
+async function undoDelete(trashId: string, title: string): Promise<void> {
+  try {
+    const restored = await api.restoreNote(trashId);
+    registerNote({ path: restored.path, title: restored.title }, true);
+    await openNote(restored.path);
+    toast(`Restored “${title}”.`);
+    void refreshStats();
+  } catch (error) {
+    toast(`Could not restore “${title}”: ${message(error)}`);
+  }
+}
+
+async function renameCurrentNote(): Promise<void> {
+  if (!current) return;
+  const from = current.path;
+  const title = current.title;
+
+  if (dirty) await saveNow();
+  if (dirty) {
+    toast("The note still has unsaved changes, so it was not moved.");
+    return;
+  }
+
+  const proposed = await askText(
+    `Rename or move “${title}”`,
+    "Edit the full path. Folders are created when needed; an existing note is never overwritten.",
+    "Path",
+    from,
+    "Rename",
+  );
+  if (proposed === null) return;
+  const to = proposed.trim().replace(/\\/g, "/");
+  if (!to || to === from) return;
+  if (!to.toLowerCase().endsWith(".md")) {
+    toast("The path must end in .md");
+    return;
+  }
+
+  try {
+    const moved = await api.moveNote(from, to);
+    byPath.delete(from);
+    registerNote({ path: moved.path, title: moved.title }, true);
+    await openNote(moved.path);
+    void refreshStats();
+    toast(`Moved “${title}” to ${moved.path}.`, {
+      label: "Undo",
+      onAction: () => void undoMove(moved.path, from, title),
+    });
+  } catch (error) {
+    toast(`Could not move “${title}”: ${message(error)}`);
+  }
+}
+
+async function undoMove(from: string, to: string, title: string): Promise<void> {
+  try {
+    const moved = await api.moveNote(from, to);
+    byPath.delete(from);
+    registerNote({ path: moved.path, title: moved.title }, true);
+    await openNote(moved.path);
+    void refreshStats();
+    toast(`Moved “${title}” back to ${moved.path}.`);
+  } catch (error) {
+    toast(`Could not undo the move: ${message(error)}`);
   }
 }
 
@@ -1524,8 +1798,15 @@ function renderSettings(): void {
     "Reopen the note you had open when Helio last quit.",
   );
 
-  const sync = isMobilePreview ? null : section("Sync");
+  const sync = isMobilePreview ? null : section("Sync — experimental");
   if (sync) {
+    sync.append(
+      h(
+        "p",
+        "settings-warning",
+        "Alpha transport. Deletions, renames and attachments are not synchronised; a deleted or renamed note can reappear on another device. Back up before syncing.",
+      ),
+    );
     const syncTarget = h("div", "settings-control settings-path-block");
     syncTarget.append(
       h("span", "settings-path", prefs.syncFolder || "No folder chosen"),
@@ -1561,6 +1842,61 @@ function renderSettings(): void {
       }
       sync.append(mergedList);
     }
+  }
+
+  const updates = section("Updates");
+  if (isIOS) {
+    updates.append(
+      h(
+        "p",
+        "settings-section-hint",
+        "Updates are delivered by the App Store when an iOS build is available.",
+      ),
+    );
+  } else {
+    const updateButton = h("button", "settings-btn", "Check now");
+    updateButton.type = "button";
+    updateButton.addEventListener("click", () => void checkForUpdates(true));
+    row(
+      updates,
+      "Check for updates",
+      updateButton,
+      isAndroid
+        ? "Downloads are opened in your browser; Android asks you to confirm each install. Your notes stay in place."
+        : "Uses the signed release feed. The check sends no notes, file names or compendium information.",
+    );
+    row(
+      updates,
+      "Check automatically",
+      checkbox(prefs.autoUpdate, (value) => {
+        prefs.autoUpdate = value;
+        savePrefs(prefs);
+      }),
+      "After launch, quietly ask whether a newer release exists.",
+    );
+  }
+
+  const backups = isMobilePreview ? null : section("Backup");
+  if (backups) {
+    const backupButton = h("button", "settings-btn", "Back up now…");
+    backupButton.type = "button";
+    backupButton.addEventListener("click", () => void backupCompendium());
+    row(
+      backups,
+      "Create a backup",
+      backupButton,
+      "A verified folder with notes, attachments, plugin grants and sync state. The disposable index and trash are excluded.",
+    );
+
+    const restoreButton = h("button", "settings-btn", "Restore…");
+    restoreButton.type = "button";
+    restoreButton.addEventListener("click", () => void restoreCompendium());
+    row(
+      backups,
+      "Restore",
+      restoreButton,
+      "Verifies every checksum and restores into an empty folder. An existing note is never overwritten.",
+    );
   }
 
   const compendium = section("Compendium");
@@ -1627,6 +1963,150 @@ async function rebuildIndex(): Promise<void> {
   } catch (error) {
     renderWelcome(message(error));
     toast(message(error));
+  }
+}
+
+async function currentVersion(): Promise<string> {
+  try {
+    return await getVersion();
+  } catch {
+    return "0.1.0";
+  }
+}
+
+async function checkForUpdates(manual: boolean): Promise<void> {
+  if (isAndroid) {
+    await checkForAndroidUpdate(manual);
+    return;
+  }
+  if (isIOS) {
+    if (manual) toast("Updates are delivered by the App Store.");
+    return;
+  }
+  try {
+    const update = await checkDesktopUpdate();
+    if (!update) {
+      if (manual) toast("Helio is up to date.");
+      return;
+    }
+    if (manual) {
+      await offerDesktopUpdate(update);
+    } else {
+      toast(`Helio ${update.version} is available.`, {
+        label: "Install",
+        onAction: () => void offerDesktopUpdate(update),
+      });
+    }
+  } catch (error) {
+    if (manual) toast(`Update check failed: ${message(error)}`);
+  }
+}
+
+async function offerDesktopUpdate(update: Update): Promise<void> {
+  const confirmed = await askConfirm(
+    `Update to Helio ${update.version}?`,
+    update.body?.trim() ||
+      "A signed release is ready. Helio will download it, verify the signature, and restart.",
+    "Download & install",
+  );
+  if (!confirmed) return;
+  if (dirty) await saveNow();
+  if (dirty) {
+    toast("The open note still has unsaved changes, so the update was not installed.");
+    return;
+  }
+  try {
+    toast(`Downloading Helio ${update.version}…`);
+    await installDesktopUpdate(update, () => {});
+  } catch (error) {
+    toast(`Update failed: ${message(error)}`);
+  }
+}
+
+async function checkForAndroidUpdate(manual: boolean): Promise<void> {
+  try {
+    const version = await currentVersion();
+    const update = await checkAndroidUpdate(version);
+    if (!update) {
+      if (manual) toast("Helio is up to date.");
+      return;
+    }
+    if (manual) {
+      await offerAndroidUpdate(update);
+    } else {
+      toast(`Helio ${update.version} is available.`, {
+        label: "Download",
+        onAction: () => void offerAndroidUpdate(update),
+      });
+    }
+  } catch (error) {
+    if (manual) toast(`Update check failed: ${message(error)}`);
+  }
+}
+
+async function offerAndroidUpdate(update: AndroidUpdate): Promise<void> {
+  const notes = update.notes.trim().slice(0, 600);
+  const confirmed = await askConfirm(
+    `Download Helio ${update.version}?`,
+    `${notes ? `${notes}\n\n` : ""}This opens the signed APK in your browser (${formatBytes(
+      update.size,
+    )}). Android will ask you to confirm the install. Your notes stay in place.`,
+    "Download APK",
+  );
+  if (!confirmed) return;
+  try {
+    await downloadAndroidUpdate(update);
+    toast("Download started. Open the APK to install the update.");
+  } catch (error) {
+    toast(`Could not open the download: ${message(error)}`);
+  }
+}
+
+async function backupCompendium(): Promise<void> {
+  try {
+    const picked = await openDialog({
+      directory: true,
+      multiple: false,
+      title: "Choose where to save the backup",
+    });
+    if (typeof picked !== "string" || !picked) return;
+    const report = await api.backupCompendium(picked);
+    toast(
+      `Backed up ${formatNumber(report.files)} files (${formatBytes(report.bytes)}) to ${report.root}.`,
+    );
+  } catch (error) {
+    toast(`Backup failed: ${message(error)}`);
+  }
+}
+
+async function restoreCompendium(): Promise<void> {
+  try {
+    const source = await openDialog({
+      directory: true,
+      multiple: false,
+      title: "Choose a Helio backup",
+    });
+    if (typeof source !== "string" || !source) return;
+    const destination = await openDialog({
+      directory: true,
+      multiple: false,
+      title: "Choose an empty folder for the restored compendium",
+    });
+    if (typeof destination !== "string" || !destination) return;
+
+    const confirmed = await askConfirm(
+      "Restore this backup?",
+      `Helio will verify every file, restore into ${destination}, and open the restored compendium. The destination must be empty.`,
+      "Restore",
+    );
+    if (!confirmed) return;
+
+    const restored = await api.restoreCompendium(source, destination);
+    closeSettings();
+    await enterVault(restored);
+    toast(`Restored ${formatNumber(restored.notes.length)} notes.`);
+  } catch (error) {
+    toast(`Restore failed: ${message(error)}`);
   }
 }
 
@@ -2001,6 +2481,16 @@ async function submitPalette(): Promise<void> {
 
 function bindGlobalKeys(): void {
   document.addEventListener("keydown", (event) => {
+    if (shell && !shell.confirm.hidden) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeConfirm(false);
+      } else if (event.key === "Enter") {
+        event.preventDefault();
+        closeConfirm(true);
+      }
+      return;
+    }
     if (event.key === "Escape" && shell && !shell.settings.hidden) {
       event.preventDefault();
       closeSettings();
@@ -2044,16 +2534,29 @@ function focusSearch(): void {
 
 /* ---------------------------------------------------------------- toasts */
 
-function toast(text: string): void {
+function toast(text: string, action?: { label: string; onAction: () => void }): void {
   const node = document.createElement("div");
   node.className = "toast";
-  node.textContent = text;
-  toastHost.append(node);
-  window.setTimeout(() => {
+  node.setAttribute("role", "status");
+  node.append(h("span", "toast-text", text));
+  let timer: number | undefined;
+  const dismiss = () => {
+    if (timer !== undefined) window.clearTimeout(timer);
     node.style.opacity = "0";
     node.style.transition = "opacity 200ms";
     window.setTimeout(() => node.remove(), 220);
-  }, 6000);
+  };
+  if (action) {
+    const button = h("button", "toast-action", action.label);
+    button.type = "button";
+    button.addEventListener("click", () => {
+      dismiss();
+      action.onAction();
+    });
+    node.append(button);
+  }
+  toastHost.append(node);
+  timer = window.setTimeout(dismiss, action ? 10000 : 6000);
 }
 
 function renderStartupError(error: unknown): void {

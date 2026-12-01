@@ -737,6 +737,44 @@ impl Index {
         self.sync_paths(std::slice::from_ref(&rel))
     }
 
+    /// Deletes one note by moving it to the recoverable trash, then refreshes
+    /// the index. If the file move fails, nothing changes. If the index refresh
+    /// fails, the note is still recoverable and the error names its trash id.
+    pub fn delete_note(&mut self, rel: &str) -> Result<crate::vault::TrashedNote> {
+        let trashed = self.vault.trash_note(rel)?;
+        if let Err(e) = self.sync(|_| {}) {
+            return Err(Error::Sync(format!(
+                "note moved to trash as {}; index refresh failed: {e}",
+                trashed.id
+            )));
+        }
+        Ok(trashed)
+    }
+
+    /// Moves or renames a note and refreshes the index. The content hash lets
+    /// the index keep the note id, outbound links, tags and block ids.
+    pub fn move_note(&mut self, from: &str, to: &str) -> Result<String> {
+        let rel = self.vault.move_note(from, to)?;
+        if let Err(e) = self.sync(|_| {}) {
+            return Err(Error::Sync(format!(
+                "note moved to {rel}; index refresh failed: {e}"
+            )));
+        }
+        Ok(rel)
+    }
+
+    /// Restores a trashed note and refreshes the index. A path collision is
+    /// refused by the vault, so an existing note is never overwritten.
+    pub fn restore_note(&mut self, id: &str) -> Result<String> {
+        let rel = self.vault.restore_trashed_note(id)?;
+        if let Err(e) = self.sync(|_| {}) {
+            return Err(Error::Sync(format!(
+                "note restored to {rel}; index refresh failed: {e}"
+            )));
+        }
+        Ok(rel)
+    }
+
     fn delete_notes(&mut self, deleted: &[ExistingNote]) -> Result<()> {
         if deleted.is_empty() {
             return Ok(());

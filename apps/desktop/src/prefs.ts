@@ -19,6 +19,8 @@ export interface Prefs {
   /** Shared folder used by the manual sync. "" means not configured. */
   syncFolder: string;
   restoreLast: boolean;
+  /** Check the signed release feed after launch. */
+  autoUpdate: boolean;
 }
 
 export const DEFAULT_PREFS: Prefs = {
@@ -32,6 +34,7 @@ export const DEFAULT_PREFS: Prefs = {
   newNoteFolder: "Inbox",
   syncFolder: "",
   restoreLast: true,
+  autoUpdate: true,
 };
 
 const KEY = "helio:prefs";
@@ -78,6 +81,10 @@ export function loadPrefs(): Prefs {
         typeof value.restoreLast === "boolean"
           ? value.restoreLast
           : DEFAULT_PREFS.restoreLast,
+      autoUpdate:
+        typeof value.autoUpdate === "boolean"
+          ? value.autoUpdate
+          : DEFAULT_PREFS.autoUpdate,
     };
   } catch {
     return { ...DEFAULT_PREFS };

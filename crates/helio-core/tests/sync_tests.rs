@@ -291,3 +291,107 @@ fn sync_ignores_paths_outside_the_vault() {
     let report = b.import(&hidden, &mut b_index).unwrap();
     assert!(report.merged.is_empty());
 }
+
+#[test]
+fn truncated_peer_state_leaves_local_notes_intact() {
+    let a_dir = tempfile::tempdir().unwrap();
+    let shared = tempfile::tempdir().unwrap();
+    let root = a_dir.path();
+    write(root, "note.md", "# Note\n\nlocal\n");
+
+    let mut a = SyncEngine::open(root).unwrap();
+    let mut a_index = index(root);
+    a.sync_folder(shared.path(), &mut a_index, &id_list(&["note.md"]))
+        .unwrap();
+    fs::write(shared.path().join("state-999.json"), b"{\"notes\":[").unwrap();
+
+    let error = a
+        .sync_folder(shared.path(), &mut a_index, &id_list(&["note.md"]))
+        .expect_err("a truncated peer file must abort the pull");
+    assert!(error.to_string().contains("sync"), "{error}");
+    assert_eq!(read(root, "note.md"), "# Note\n\nlocal\n");
+}
+
+#[test]
+fn duplicate_updates_are_idempotent() {
+    let a_dir = tempfile::tempdir().unwrap();
+    let b_dir = tempfile::tempdir().unwrap();
+    write(a_dir.path(), "note.md", "# Note\n\none\n");
+    let mut a = SyncEngine::open(a_dir.path()).unwrap();
+    let mut bundle = a
+        .export_updates(&id_list(&["note.md"]), &HashMap::new())
+        .unwrap();
+    bundle.notes.push(bundle.notes[0].clone());
+
+    let mut b = SyncEngine::open(b_dir.path()).unwrap();
+    let mut b_index = index(b_dir.path());
+    b.import(&bundle, &mut b_index).unwrap();
+    assert_eq!(read(b_dir.path(), "note.md"), "# Note\n\none\n");
+    assert_eq!(b_index.note_count().unwrap(), 1);
+}
+
+#[test]
+fn corrupt_local_sync_state_is_recoverable_from_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(root, "note.md", "# Note\n\nsafe\n");
+
+    let mut engine = SyncEngine::open(root).unwrap();
+    engine
+        .export_updates(&id_list(&["note.md"]), &HashMap::new())
+        .unwrap();
+    let sync_dir = root.join(".helio/sync");
+    let state = fs::read_dir(&sync_dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.extension().and_then(|e| e.to_str()) == Some("loro"))
+        .unwrap();
+    drop(engine);
+    fs::write(&state, b"not a loro snapshot").unwrap();
+
+    let mut broken = SyncEngine::open(root).unwrap();
+    assert!(broken.reconcile("note.md").is_err());
+    assert_eq!(read(root, "note.md"), "# Note\n\nsafe\n");
+
+    // `.helio/sync` is disposable state: remove it and reseed from the file.
+    drop(broken);
+    fs::remove_dir_all(&sync_dir).unwrap();
+    let mut recovered = SyncEngine::open(root).unwrap();
+    assert!(recovered.reconcile("note.md").is_ok());
+    assert_eq!(read(root, "note.md"), "# Note\n\nsafe\n");
+}
+
+#[test]
+fn rename_is_not_propagated_yet() {
+    let a_dir = tempfile::tempdir().unwrap();
+    let b_dir = tempfile::tempdir().unwrap();
+    let shared = tempfile::tempdir().unwrap();
+    let a_root = a_dir.path();
+    let b_root = b_dir.path();
+    write(a_root, "note.md", "# Note\n\nbody\n");
+
+    let mut a = SyncEngine::open(a_root).unwrap();
+    let mut a_index = index(a_root);
+    a.sync_folder(shared.path(), &mut a_index, &id_list(&["note.md"]))
+        .unwrap();
+    let mut b = SyncEngine::open(b_root).unwrap();
+    let mut b_index = index(b_root);
+    b.sync_folder(shared.path(), &mut b_index, &[]).unwrap();
+
+    fs::rename(a_root.join("note.md"), a_root.join("renamed.md")).unwrap();
+    a_index.sync(|_| {}).unwrap();
+    a.sync_folder(shared.path(), &mut a_index, &id_list(&["renamed.md"]))
+        .unwrap();
+    b.sync_folder(
+        shared.path(),
+        &mut b_index,
+        &id_list(&["note.md", "renamed.md"]),
+    )
+    .unwrap();
+
+    // Known experimental limitation: no tombstones/path identity, so B keeps
+    // the old note and also receives the new one. This test is deliberately
+    // updated when rename propagation is implemented.
+    assert!(b_root.join("note.md").is_file());
+    assert!(b_root.join("renamed.md").is_file());
+}
