@@ -1785,8 +1785,15 @@ function renderSettings(): void {
     "Reopen the note you had open when Helio last quit.",
   );
 
-  const sync = isMobilePreview ? null : section("Sync");
+  const sync = isMobilePreview ? null : section("Sync — experimental");
   if (sync) {
+    sync.append(
+      h(
+        "p",
+        "settings-warning",
+        "Alpha transport. Deletions, renames and attachments are not synchronised; a deleted or renamed note can reappear on another device. Back up before syncing.",
+      ),
+    );
     const syncTarget = h("div", "settings-control settings-path-block");
     syncTarget.append(
       h("span", "settings-path", prefs.syncFolder || "No folder chosen"),
