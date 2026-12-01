@@ -143,6 +143,13 @@ impl PluginHost {
     /// plugins costs one `is_dir` check.
     pub fn load(root: &Path) -> Result<Self> {
         let plugins_dir = root.join(PLUGINS_DIR);
+        if let Ok(meta) = fs::symlink_metadata(&plugins_dir) {
+            if meta.file_type().is_symlink() {
+                return Err(Error::Plugin(
+                    "the plugins directory is a symlink; refusing to load it".into(),
+                ));
+            }
+        }
         let grants = read_grants(&plugins_dir).unwrap_or_default();
         let mut plugins = Vec::new();
         let mut load_errors = Vec::new();
@@ -1015,6 +1022,8 @@ fn read_grants(plugins_dir: &Path) -> Result<GrantsFile> {
 /// its capabilities and approves them, which is the whole point of the model.
 pub fn install_example(root: &Path) -> Result<String> {
     const ID: &str = "com.helio.daily-note";
+    // Validate `.helio` before creating plugin directories inside it.
+    crate::Vault::open(root)?.ensure_index_dir()?;
     let dir = root.join(PLUGINS_DIR).join(ID);
     fs::create_dir_all(&dir)?;
     let manifest_path = dir.join("plugin.json");

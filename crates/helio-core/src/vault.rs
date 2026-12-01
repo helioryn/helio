@@ -91,7 +91,20 @@ impl Vault {
     /// only browse a vault never write to it.
     pub fn ensure_index_dir(&self) -> Result<PathBuf> {
         let dir = self.root.join(INDEX_DIR);
+        if let Ok(meta) = std::fs::symlink_metadata(&dir) {
+            if meta.file_type().is_symlink() || !meta.is_dir() {
+                return Err(Error::InvalidPath(dir.display().to_string()));
+            }
+        }
         std::fs::create_dir_all(&dir)?;
+        let canonical_root = self.root.canonicalize()?;
+        if !dir
+            .canonicalize()
+            .map_err(|_| Error::InvalidPath(dir.display().to_string()))?
+            .starts_with(&canonical_root)
+        {
+            return Err(Error::InvalidPath(dir.display().to_string()));
+        }
         Ok(dir)
     }
 

@@ -61,8 +61,24 @@ pub struct SyncEngine {
 impl SyncEngine {
     pub fn open(root: impl Into<PathBuf>) -> Result<Self> {
         let vault = Vault::open(root)?;
+        // `.helio` and `.helio/sync` are app-owned state; never follow a symlink
+        // out of the vault through them.
+        vault.ensure_index_dir()?;
         let sync_dir = vault.root().join(SYNC_DIR);
+        if let Ok(meta) = fs::symlink_metadata(&sync_dir) {
+            if meta.file_type().is_symlink() {
+                return Err(Error::Sync("sync directory is a symlink".into()));
+            }
+        }
         fs::create_dir_all(&sync_dir)?;
+        let canonical_root = vault.root().canonicalize()?;
+        if !sync_dir
+            .canonicalize()
+            .map_err(|e| Error::Sync(e.to_string()))?
+            .starts_with(&canonical_root)
+        {
+            return Err(Error::Sync("sync directory escapes the vault".into()));
+        }
         let replica = load_or_create_replica(&sync_dir)?;
         Ok(Self {
             vault,

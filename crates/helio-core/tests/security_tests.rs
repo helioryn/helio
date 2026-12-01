@@ -69,6 +69,24 @@ fn incremental_sync_skips_symlinked_notes() {
 
 #[cfg(unix)]
 #[test]
+fn symlinked_index_directory_is_rejected() {
+    use helio_core::{Index, IndexOptions};
+    use std::os::unix::fs::symlink;
+
+    let dir = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(root, "note.md", "ok");
+    symlink(outside.path(), root.join(".helio")).unwrap();
+
+    let vault = Vault::open(root).unwrap();
+    assert!(vault.ensure_index_dir().is_err());
+    assert!(Index::open(root, IndexOptions::default()).is_err());
+    assert!(!outside.path().join("index.sqlite").exists());
+}
+
+#[cfg(unix)]
+#[test]
 fn writes_cannot_escape_through_a_symlinked_directory() {
     use std::os::unix::fs::symlink;
 
