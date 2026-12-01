@@ -74,7 +74,7 @@ accessibility audit; one Windows and one Linux runtime pass.
 | Linux `.deb`/AppImage | Missing | No package or runtime verification |
 | Android APK | Preview | Signed with `~/.android/helio-preview.jks`; key is local and not a release key |
 | Android AAB | Built | Not uploaded; Play signing not configured |
-| Auto-update | Missing | Tauri updater not configured; no signed manifest |
+| Auto-update | Missing | Tauri updater not configured; no signed manifest. Requested for 1.0: signed, staged updates with manual fallback; Android updates via Play or a documented sideload check. |
 | Release notes | Partial | GitHub releases exist; no changelog discipline |
 | Crash reporting | Missing | Deliberate: no telemetry. Users must report manually |
 

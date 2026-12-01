@@ -74,6 +74,7 @@ interface Shell {
   words: HTMLElement;
   saveState: HTMLElement;
   previewToggle: HTMLButtonElement;
+  deleteNote: HTMLButtonElement;
   graphPanel: HTMLElement;
   graphCanvas: HTMLElement;
   graphHint: HTMLElement;
@@ -92,6 +93,11 @@ interface Shell {
   progress: HTMLElement;
   progressFill: HTMLElement;
   progressLabel: HTMLElement;
+  confirm: HTMLElement;
+  confirmTitle: HTMLElement;
+  confirmBody: HTMLElement;
+  confirmAccept: HTMLButtonElement;
+  confirmCancel: HTMLButtonElement;
 }
 
 const appRoot = document.getElementById("app")!;
@@ -138,6 +144,8 @@ let saveTimer: number | undefined;
 let searchTimer: number | undefined;
 let vaultTimer: number | undefined;
 let pendingVaultPaths = new Set<string>();
+let confirmResolve: ((ok: boolean) => void) | null = null;
+let confirmReturnFocus: HTMLElement | null = null;
 
 let hits: SearchHit[] = [];
 let query = "";
@@ -391,6 +399,14 @@ function shellTemplate(): string {
             data-ref="previewToggle"
             title="Live preview: hide Markdown syntax outside the current line"
           >Preview</button>
+          <button
+            class="ghost-btn danger-btn"
+            data-action="delete-note"
+            data-ref="deleteNote"
+            title="Delete note"
+            aria-label="Delete note"
+            disabled
+          >Delete</button>
           <span class="save-state" data-ref="saveState">Ready</span>
         </div>
       </header>
@@ -459,6 +475,17 @@ function shellTemplate(): string {
         <footer class="settings-foot">Stored on this machine. No telemetry.</footer>
       </div>
     </div>
+
+    <div class="confirm" data-ref="confirm" hidden>
+      <div class="confirm-box" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
+        <h2 id="confirm-title" data-ref="confirmTitle"></h2>
+        <p data-ref="confirmBody"></p>
+        <div class="confirm-actions">
+          <button class="btn" data-ref="confirmCancel" data-action="confirm-cancel">Cancel</button>
+          <button class="btn danger" data-ref="confirmAccept" data-action="confirm-accept">Delete</button>
+        </div>
+      </div>
+    </div>
   </div>`;
 }
 
@@ -482,6 +509,7 @@ function renderShell(): void {
     words: ref(root, "words"),
     saveState: ref(root, "saveState"),
     previewToggle: ref(root, "previewToggle"),
+    deleteNote: ref(root, "deleteNote"),
     graphPanel: ref(root, "graphPanel"),
     graphCanvas: ref(root, "graphCanvas"),
     graphHint: ref(root, "graphHint"),
@@ -500,6 +528,11 @@ function renderShell(): void {
     progress: ref(root, "progress"),
     progressFill: ref(root, "progressFill"),
     progressLabel: ref(root, "progressLabel"),
+    confirm: ref(root, "confirm"),
+    confirmTitle: ref(root, "confirmTitle"),
+    confirmBody: ref(root, "confirmBody"),
+    confirmAccept: ref(root, "confirmAccept"),
+    confirmCancel: ref(root, "confirmCancel"),
   };
 
   shell.vaultName.textContent = info?.name ?? "Helio";
@@ -572,6 +605,15 @@ function renderShell(): void {
       case "settings-close":
         closeSettings();
         break;
+      case "delete-note":
+        void deleteCurrentNote();
+        break;
+      case "confirm-cancel":
+        closeConfirm(false);
+        break;
+      case "confirm-accept":
+        closeConfirm(true);
+        break;
     }
   });
 
@@ -582,6 +624,9 @@ function renderShell(): void {
   shell.paletteInput.addEventListener("keydown", onPaletteKey);
   shell.settings.addEventListener("mousedown", (event) => {
     if (event.target === shell!.settings) closeSettings();
+  });
+  shell.confirm.addEventListener("mousedown", (event) => {
+    if (event.target === shell!.confirm) closeConfirm(false);
   });
 
   renderList();
@@ -879,6 +924,7 @@ async function openNote(path: string, opts: { focus?: boolean } = {}): Promise<v
     renderList();
     renderHits();
     void loadRail(content.path);
+    updateNoteActions();
     if (opts.focus !== false && !isTouchDevice) editor.focus();
   } catch (error) {
     toast(`Could not open ${path}: ${message(error)}`);
@@ -896,6 +942,12 @@ function setEmpty(empty: boolean): void {
     shell.backlinks.replaceChildren();
     shell.outgoing.replaceChildren();
   }
+  updateNoteActions();
+}
+
+function updateNoteActions(): void {
+  if (!shell) return;
+  shell.deleteNote.disabled = current === null;
 }
 
 function onEditorChange(): void {
@@ -934,6 +986,95 @@ async function saveNow(): Promise<void> {
   } catch (error) {
     setSaveState("Save failed");
     toast(`Could not save: ${message(error)}`);
+  }
+}
+
+/* -------------------------------------------------------------- file ops */
+
+async function askConfirm(
+  title: string,
+  body: string,
+  acceptLabel: string,
+): Promise<boolean> {
+  if (!shell) return false;
+  // A second request replaces the first safely; the first resolves false.
+  if (confirmResolve) closeConfirm(false);
+  confirmReturnFocus =
+    document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  shell.confirmTitle.textContent = title;
+  shell.confirmBody.textContent = body;
+  shell.confirmAccept.textContent = acceptLabel;
+  shell.confirm.hidden = false;
+  shell.confirmCancel.focus();
+  return new Promise((resolve) => {
+    confirmResolve = resolve;
+  });
+}
+
+function closeConfirm(ok: boolean): void {
+  if (!shell) return;
+  const resolve = confirmResolve;
+  confirmResolve = null;
+  shell.confirm.hidden = true;
+  const restore = confirmReturnFocus;
+  confirmReturnFocus = null;
+  if (restore && restore.isConnected) restore.focus();
+  resolve?.(ok);
+}
+
+async function deleteCurrentNote(): Promise<void> {
+  if (!current) return;
+  const path = current.path;
+  const title = current.title;
+
+  // Never delete with unsaved text: a failed save must abort the operation.
+  if (dirty) await saveNow();
+  if (dirty) {
+    toast("The note still has unsaved changes, so it was not deleted.");
+    return;
+  }
+
+  const confirmed = await askConfirm(
+    `Delete “${title}”?`,
+    "The note moves to the compendium trash and can be restored with Undo. No other note is overwritten.",
+    "Delete",
+  );
+  if (!confirmed) return;
+
+  try {
+    const trashed = await api.deleteNote(path);
+    byPath.delete(path);
+    rebuildIndexes();
+    if (current?.path === path) {
+      current = null;
+      dirty = false;
+      readOnly = false;
+      editor?.setValue("");
+      editor?.setReadOnly(false);
+      setEmpty(true);
+      document.title = "Helio";
+    }
+    renderList();
+    updateNoteActions();
+    void refreshStats();
+    toast(`Deleted “${title}”.`, {
+      label: "Undo",
+      onAction: () => void undoDelete(trashed.trash_id, title),
+    });
+  } catch (error) {
+    toast(`Could not delete “${title}”: ${message(error)}`);
+  }
+}
+
+async function undoDelete(trashId: string, title: string): Promise<void> {
+  try {
+    const restored = await api.restoreNote(trashId);
+    registerNote({ path: restored.path, title: restored.title }, true);
+    await openNote(restored.path);
+    toast(`Restored “${title}”.`);
+    void refreshStats();
+  } catch (error) {
+    toast(`Could not restore “${title}”: ${message(error)}`);
   }
 }
 
@@ -2001,6 +2142,16 @@ async function submitPalette(): Promise<void> {
 
 function bindGlobalKeys(): void {
   document.addEventListener("keydown", (event) => {
+    if (shell && !shell.confirm.hidden) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeConfirm(false);
+      } else if (event.key === "Enter") {
+        event.preventDefault();
+        closeConfirm(true);
+      }
+      return;
+    }
     if (event.key === "Escape" && shell && !shell.settings.hidden) {
       event.preventDefault();
       closeSettings();
@@ -2044,16 +2195,29 @@ function focusSearch(): void {
 
 /* ---------------------------------------------------------------- toasts */
 
-function toast(text: string): void {
+function toast(text: string, action?: { label: string; onAction: () => void }): void {
   const node = document.createElement("div");
   node.className = "toast";
-  node.textContent = text;
-  toastHost.append(node);
-  window.setTimeout(() => {
+  node.setAttribute("role", "status");
+  node.append(h("span", "toast-text", text));
+  let timer: number | undefined;
+  const dismiss = () => {
+    if (timer !== undefined) window.clearTimeout(timer);
     node.style.opacity = "0";
     node.style.transition = "opacity 200ms";
     window.setTimeout(() => node.remove(), 220);
-  }, 6000);
+  };
+  if (action) {
+    const button = h("button", "toast-action", action.label);
+    button.type = "button";
+    button.addEventListener("click", () => {
+      dismiss();
+      action.onAction();
+    });
+    node.append(button);
+  }
+  toastHost.append(node);
+  timer = window.setTimeout(dismiss, action ? 10000 : 6000);
 }
 
 function renderStartupError(error: unknown): void {

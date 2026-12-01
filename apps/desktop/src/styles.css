@@ -903,6 +903,20 @@ kbd {
   color: #1a1409;
   font-weight: 600;
 }
+.btn.danger {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: #fff;
+  font-weight: 600;
+}
+
+.ghost-btn.danger-btn {
+  color: var(--danger);
+}
+.ghost-btn.danger-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
 
 .welcome .hint {
   margin-top: 22px;
@@ -965,6 +979,48 @@ kbd {
 }
 .startup-error .btn {
   align-self: flex-start;
+}
+
+/* ------------------------------------------------------------ confirmation */
+
+.confirm {
+  position: fixed;
+  inset: 0;
+  z-index: 55;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(3px);
+}
+.confirm[hidden] {
+  display: none;
+}
+.confirm-box {
+  width: min(420px, 92vw);
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 20px;
+  box-shadow: var(--shadow);
+}
+.confirm-box h2 {
+  margin: 0 0 8px;
+  font-family: var(--font-text);
+  font-size: 18px;
+  font-weight: 600;
+}
+.confirm-box p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 20px;
 }
 
 /* --------------------------------------------------------------- settings */
@@ -1261,6 +1317,28 @@ kbd {
   max-width: 380px;
   box-shadow: var(--shadow);
   animation: toast-in 140ms ease;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  pointer-events: auto;
+}
+
+.toast-text {
+  flex: 1;
+}
+
+.toast-action {
+  flex: none;
+  padding: 3px 9px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+}
+.toast-action:hover {
+  border-color: var(--accent);
 }
 
 @keyframes toast-in {
@@ -1329,6 +1407,9 @@ kbd {
   }
   .note-tools .ghost-btn {
     display: none;
+  }
+  .note-tools .danger-btn {
+    display: inline-flex;
   }
   .note-path {
     font-size: 10px;

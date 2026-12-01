@@ -12,6 +12,11 @@ use walkdir::{DirEntry, WalkDir};
 /// Vault-local directory holding the disposable index.
 pub const INDEX_DIR: &str = ".helio";
 
+/// Recoverable deletions live here, not under `.helio`, so rebuilding the
+/// disposable index cannot destroy a note the user deleted by mistake.
+pub const TRASH_DIR: &str = ".trash";
+const TRASH_SUBDIR: &str = "helio";
+
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 pub const DEFAULT_IGNORE_DIRS: &[&str] = &[
@@ -55,6 +60,17 @@ pub struct DiscoveredFile {
     pub size: u64,
     /// Modification time in nanoseconds since the Unix epoch.
     pub mtime_ns: i64,
+}
+
+/// A note moved out of the compendium but kept recoverable.
+#[derive(Debug, Clone)]
+pub struct TrashedNote {
+    /// Opaque identifier under `.trash/helio/`; never contains a path separator.
+    pub id: String,
+    /// Original vault-relative path, e.g. `Projects/Plan.md`.
+    pub original_rel: String,
+    /// Where the file currently lives. Exposed for recovery, not for editing.
+    pub trash_path: PathBuf,
 }
 
 #[derive(Debug, Clone)]
@@ -309,6 +325,199 @@ impl Vault {
             return Err(Error::InvalidPath(rel));
         }
         self.read_file(&canonical)
+    }
+
+    /// Moves one watched note into `.trash/helio/<id>/<original path>`.
+    ///
+    /// The move is a single rename, so a crash leaves either the original file
+    /// or a complete trash entry, never a half-written note. All validation
+    /// happens before the rename: a failure leaves the note where it was.
+    pub fn trash_note(&self, rel: &str) -> Result<TrashedNote> {
+        let rel = sanitize_rel(rel)?;
+        if !self.is_watched_rel(&rel) {
+            return Err(Error::InvalidPath(rel));
+        }
+
+        let source = self.root.join(&rel);
+        let meta = std::fs::symlink_metadata(&source)?;
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            return Err(Error::InvalidPath(rel));
+        }
+
+        let canonical_root = self.root.canonicalize()?;
+        let canonical_source = source
+            .canonicalize()
+            .map_err(|_| Error::InvalidPath(rel.clone()))?;
+        if !canonical_source.starts_with(&canonical_root) {
+            return Err(Error::InvalidPath(rel));
+        }
+
+        let trash_root = self.trash_root()?;
+        let now = std::time::SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let base = format!("{now}-{counter}");
+        let mut id = base.clone();
+        let mut suffix = 1;
+        while trash_root.join(&id).exists() {
+            id = format!("{base}-{suffix}");
+            suffix += 1;
+        }
+
+        let entry = trash_root.join(&id);
+        let destination = entry.join(&rel);
+        let parent = destination
+            .parent()
+            .ok_or_else(|| Error::InvalidPath(rel.clone()))?;
+        std::fs::create_dir_all(parent)?;
+        let canonical_trash = trash_root.canonicalize()?;
+        let canonical_parent = parent
+            .canonicalize()
+            .map_err(|_| Error::InvalidPath(rel.clone()))?;
+        if !canonical_parent.starts_with(&canonical_trash) {
+            let _ = std::fs::remove_dir_all(&entry);
+            return Err(Error::InvalidPath(rel));
+        }
+
+        // Same-filesystem rename: atomic, and no copy can be left half-written.
+        std::fs::rename(&source, &destination)?;
+
+        Ok(TrashedNote {
+            id,
+            original_rel: rel,
+            trash_path: destination,
+        })
+    }
+
+    /// Restores a trashed note to its original path.
+    ///
+    /// Refuses when the target already exists: a restore must never overwrite a
+    /// newer note. The trash entry is only removed after a successful rename.
+    pub fn restore_trashed_note(&self, id: &str) -> Result<String> {
+        if id.is_empty() || id.len() > 96 || !id.chars().all(|c| c.is_ascii_digit() || c == '-') {
+            return Err(Error::InvalidPath(id.to_string()));
+        }
+
+        let trash_root = self.trash_root()?;
+        let entry = trash_root.join(id);
+        let meta = std::fs::symlink_metadata(&entry)?;
+        if meta.file_type().is_symlink() || !meta.is_dir() {
+            return Err(Error::InvalidPath(id.to_string()));
+        }
+        let canonical_trash = trash_root.canonicalize()?;
+        let canonical_entry = entry
+            .canonicalize()
+            .map_err(|_| Error::InvalidPath(id.to_string()))?;
+        if !canonical_entry.starts_with(&canonical_trash) {
+            return Err(Error::InvalidPath(id.to_string()));
+        }
+
+        let mut found: Option<PathBuf> = None;
+        for item in WalkDir::new(&entry).follow_links(false) {
+            let item = item.map_err(|e| {
+                Error::Io(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    e.to_string(),
+                ))
+            })?;
+            if item.file_type().is_symlink() {
+                return Err(Error::InvalidPath(format!(
+                    "trash entry {id} contains a symlink"
+                )));
+            }
+            if item.file_type().is_file() {
+                if found.is_some() {
+                    return Err(Error::InvalidPath(format!(
+                        "trash entry {id} contains more than one file"
+                    )));
+                }
+                found = Some(item.into_path());
+            }
+        }
+        let source = found.ok_or_else(|| {
+            Error::InvalidPath(format!("trash entry {id} does not contain a note"))
+        })?;
+
+        let rel =
+            relative_path(&entry, &source).ok_or_else(|| Error::InvalidPath(id.to_string()))?;
+        let rel = sanitize_rel(&rel)?;
+        if !self.is_watched_rel(&rel) {
+            return Err(Error::InvalidPath(rel));
+        }
+
+        let target = self.root.join(&rel);
+        if std::fs::symlink_metadata(&target).is_ok() {
+            return Err(Error::InvalidPath(format!(
+                "a note already exists at {rel}; restore was not attempted"
+            )));
+        }
+
+        let parent = target
+            .parent()
+            .ok_or_else(|| Error::InvalidPath(rel.clone()))?;
+        // Case-insensitive file systems would otherwise let a restore replace a
+        // note whose name differs only in case.
+        if let Some(name) = target.file_name() {
+            let wanted = name.to_string_lossy().to_lowercase();
+            if let Ok(entries) = std::fs::read_dir(parent) {
+                for entry in entries.flatten() {
+                    if entry.file_name().to_string_lossy().to_lowercase() == wanted {
+                        return Err(Error::InvalidPath(format!(
+                            "a note already exists at {rel}; restore was not attempted"
+                        )));
+                    }
+                }
+            }
+        }
+
+        let canonical_root = self.root.canonicalize()?;
+        let mut existing = parent;
+        while !existing.exists() {
+            existing = existing
+                .parent()
+                .ok_or_else(|| Error::InvalidPath(rel.clone()))?;
+        }
+        let canonical_existing = existing
+            .canonicalize()
+            .map_err(|_| Error::InvalidPath(rel.clone()))?;
+        if !canonical_existing.starts_with(&canonical_root) {
+            return Err(Error::InvalidPath(rel));
+        }
+        std::fs::create_dir_all(parent)?;
+        let canonical_parent = parent
+            .canonicalize()
+            .map_err(|_| Error::InvalidPath(rel.clone()))?;
+        if !canonical_parent.starts_with(&canonical_root) {
+            return Err(Error::InvalidPath(rel));
+        }
+
+        std::fs::rename(&source, &target)?;
+        // The note is back on disk; cleaning the empty entry is best-effort.
+        let _ = std::fs::remove_dir_all(&entry);
+        Ok(rel)
+    }
+
+    fn trash_root(&self) -> Result<PathBuf> {
+        let root = self.root.join(TRASH_DIR).join(TRASH_SUBDIR);
+        for dir in [self.root.join(TRASH_DIR), root.clone()] {
+            if let Ok(meta) = std::fs::symlink_metadata(&dir) {
+                if meta.file_type().is_symlink() || !meta.is_dir() {
+                    return Err(Error::InvalidPath(dir.display().to_string()));
+                }
+            }
+        }
+        std::fs::create_dir_all(&root)?;
+        let canonical_root = self.root.canonicalize()?;
+        if !root
+            .canonicalize()
+            .map_err(|_| Error::InvalidPath(root.display().to_string()))?
+            .starts_with(&canonical_root)
+        {
+            return Err(Error::InvalidPath(root.display().to_string()));
+        }
+        Ok(root)
     }
 
     pub fn read(&self, rel: &str) -> Result<String> {

@@ -37,6 +37,7 @@ devices, and recover a backup without leaving the app or risking silent loss.
 | Visual consistency pass with real screenshots at 3 window sizes and mobile | M | Design tokens | Cohesive, professional feel | Yes |
 | Frontend modularisation and component tests | M | None | Maintainability; fewer UI regressions | No |
 | Windows and Linux runtime verification in CI/manual matrix | M | CI runners | Credible cross-platform claim | Yes |
+| Signed in-app updates (signed manifest, staged rollout, manual fallback) | M | Platform signing, release pipeline | Security fixes and improvements without reinstalling | Yes |
 
 **Exit criterion:** a reviewer can use Helio for a week without opening another
 editor for routine work.

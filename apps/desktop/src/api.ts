@@ -40,6 +40,11 @@ export interface SaveResult {
   title: string;
 }
 
+export interface DeletedNote {
+  path: string;
+  trash_id: string;
+}
+
 export interface SearchHit {
   path: string;
   title: string;
@@ -143,6 +148,10 @@ export const api = {
   readNote: (path: string) => invoke<NoteContent>("read_note", { path }),
   saveNote: (path: string, contents: string) =>
     invoke<SaveResult>("save_note", { path, contents }),
+  deleteNote: (path: string) =>
+    invoke<DeletedNote>("delete_note", { path }),
+  restoreNote: (trashId: string) =>
+    invoke<NoteContent>("restore_note", { trashId }),
   createNote: (title: string, folder: string | null = null) =>
     invoke<NoteContent>("create_note", { title, folder }),
   createFolder: (path: string) => invoke<string>("create_folder", { path }),

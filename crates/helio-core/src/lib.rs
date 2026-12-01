@@ -19,5 +19,5 @@ pub use graph::{Graph, GraphEdge, GraphNode};
 pub use index::{Index, IndexOptions, IndexStats, NoteRow, Progress, Stage, SyncStats, Timings};
 pub use parse::{Block, BlockKind, Frontmatter, Heading, LinkKind, LinkRef, ParsedNote};
 pub use search::{SearchHit, SearchQuery};
-pub use vault::{DiscoveredFile, Vault, VaultConfig};
+pub use vault::{DiscoveredFile, TrashedNote, Vault, VaultConfig};
 pub use watch::{VaultWatcher, WatchOptions};

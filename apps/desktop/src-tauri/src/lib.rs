@@ -79,6 +79,12 @@ struct SaveResult {
 }
 
 #[derive(Serialize, Clone)]
+struct DeletedNoteDto {
+    path: String,
+    trash_id: String,
+}
+
+#[derive(Serialize, Clone)]
 struct SearchHitDto {
     path: String,
     title: String,
@@ -641,6 +647,52 @@ async fn save_note(
     .map_err(|e| e.to_string())?
 }
 
+/// Moves one note to the recoverable trash and refreshes the index.
+#[tauri::command]
+async fn delete_note(
+    path: String,
+    state: State<'_, AppState>,
+) -> Result<DeletedNoteDto, String> {
+    let session = state.session.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut guard = session.lock().map_err(|_| "compendium lock poisoned")?;
+        let s = guard.as_mut().ok_or("no compendium is open")?;
+        let trashed = s.index.delete_note(&path).map_err(|e| e.to_string())?;
+        Ok::<_, String>(DeletedNoteDto {
+            path: trashed.original_rel,
+            trash_id: trashed.id,
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Restores a trashed note and returns its content so the shell can open it.
+#[tauri::command]
+async fn restore_note(trash_id: String, state: State<'_, AppState>) -> Result<NoteContent, String> {
+    let session = state.session.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut guard = session.lock().map_err(|_| "compendium lock poisoned")?;
+        let s = guard.as_mut().ok_or("no compendium is open")?;
+        let rel = s.index.restore_note(&trash_id).map_err(|e| e.to_string())?;
+        let row = s
+            .index
+            .note_by_path(&rel)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("restored note is not indexed: {rel}"))?;
+        let contents = s.vault.read(&row.path).map_err(|e| e.to_string())?;
+        let words = contents.split_whitespace().count() as u32;
+        Ok::<_, String>(NoteContent {
+            path: row.path,
+            title: row.title,
+            contents,
+            words,
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// Validates a folder path for creation. Hidden names and the directories the
 /// index ignores are reserved: a note inside them would silently vanish.
 fn clean_folder(folder: &str) -> Result<String, String> {
@@ -955,6 +1007,8 @@ pub fn run() {
             list_notes,
             read_note,
             save_note,
+            delete_note,
+            restore_note,
             create_note,
             create_note_at,
             create_folder,
