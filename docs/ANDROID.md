@@ -63,8 +63,8 @@ Release builds are signed when `gen/android/keystore.properties` exists (it is
 gitignored). This checkout has a local preview key at
 `~/.android/helio-preview.jks`; keep it if you want to update the installed app.
 Without the file, the build produces an unsigned APK that will not install.
-This is a preview key, not a distribution key: do not publish the APK or use it
-for a store release.
+This is a preview key, not a Play Store distribution key: the APK is for
+sideload testing, not a store submission.
 
 ## Install
 
@@ -97,6 +97,16 @@ defaults to 37; raise both if your SDK has the newer platform.
 Verified on an arm64 Android 16 emulator: welcome, sample vault, drawer
 navigation, live preview, editing with autosave, restart, and a signed release
 APK (activity start ~390 ms on the emulator).
+
+## Updates
+
+Settings → Updates checks the public GitHub release feed for a newer
+`helio-<version>-android*.apk`. If one exists, Helio opens the signed APK in the
+browser; Android asks you to confirm the install. The app never silently replaces
+its own APK. Play-distributed builds must update through Play instead.
+
+The check reads the releases API only, ignores drafts and non-APK assets, and
+sends no notes or file names. Automatic checks can be turned off in Settings.
 
 ## Later
 
