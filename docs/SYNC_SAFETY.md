@@ -23,8 +23,9 @@ dependable, production-ready, or lossless.
 
 These are deliberate v1 limits, not silent promises:
 
-1. **Deletion is not propagated.** A note deleted locally stays on peers. A
-   later pull can recreate it on the deleting device.
+1. **Deletion is not propagated.** A note deleted locally stays on peers. It is
+   no longer recreated on the device that deleted it, but peers keep their copy
+   until tombstones are implemented.
 2. **Rename is not propagated.** The old CRDT path remains and the new path
    starts a new document. Peers can end up with both the old and new note.
 3. **Attachments are not synced.**
@@ -63,6 +64,7 @@ separately; until then the honest label is experimental.
 - `truncated_peer_state_leaves_local_notes_intact`
 - `duplicate_updates_are_idempotent`
 - `corrupt_local_sync_state_is_recoverable_from_the_file`
+- `a_locally_deleted_note_is_not_resurrected_by_a_pull`
 - `rename_is_not_propagated_yet`
 
 ## Required design before production sync

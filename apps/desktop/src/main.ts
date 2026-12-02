@@ -2,6 +2,7 @@ import { getVersion } from "@tauri-apps/api/app";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { register as registerShortcut } from "@tauri-apps/plugin-global-shortcut";
 import {
   api,
   type Heading,
@@ -118,6 +119,9 @@ interface Shell {
   focusToggle: HTMLButtonElement;
   pinNote: HTMLButtonElement;
   tabBar: HTMLElement;
+  splitPane: HTMLElement;
+  splitHost: HTMLElement;
+  splitTitle: HTMLElement;
   pinned: HTMLElement;
   recent: HTMLElement;
   railLinks: HTMLButtonElement;
@@ -166,6 +170,7 @@ window
 let info: VaultInfo | null = null;
 let shell: Shell | null = null;
 let editor: NoteEditor | null = null;
+let splitEditor: NoteEditor | null = null;
 
 let notes: NoteMeta[] = [];
 let byPath = new Map<string, NoteMeta>();
@@ -279,6 +284,17 @@ async function boot(): Promise<void> {
   }
 
   bindGlobalKeys();
+  if (!isMobilePreview) {
+    void registerShortcut("CommandOrControl+Shift+C", async (event) => {
+      if (event.state !== "Pressed") return;
+      const win = getCurrentWindow();
+      await win.show();
+      await win.setFocus();
+      openQuickCapture();
+    }).catch(() => {
+      // A global shortcut can be refused by the OS; the palette action remains.
+    });
+  }
   void api
     .systemAccent()
     .then((value) => {
@@ -396,6 +412,7 @@ async function enterVault(next: VaultInfo): Promise<void> {
   lastSyncReport = null;
   tabs = [];
   activeTab = -1;
+  closeSplit();
   loadWorkspaceState();
   notes = [...next.notes];
   byPath = new Map(notes.map((n) => [n.path, n]));
@@ -445,6 +462,7 @@ function preferredStart(): string | undefined {
 
 function shellTemplate(): string {
   return `
+  <div class="titlebar-drag" data-tauri-drag-region></div>
   <div class="app">
     <aside class="sidebar">
       <div class="vault-head">
@@ -466,6 +484,7 @@ function shellTemplate(): string {
         <div class="foot-actions">
           <button class="ghost-btn" data-action="new-folder" title="New folder">Folder</button>
           <button class="ghost-btn" data-action="new-note">New note</button>
+          <button class="ghost-btn" data-action="quick-capture" title="Quick capture (⌘⇧C)">Capture</button>
           <button class="ghost-btn" data-action="settings" title="Settings (⌘,)">⚙</button>
         </div>
       </div>
@@ -490,6 +509,7 @@ function shellTemplate(): string {
         <nav class="breadcrumbs" data-ref="breadcrumbs" aria-label="Note location"></nav>
         <div class="workspace-actions">
           <button class="ghost-btn" data-action="pin-note" data-ref="pinNote" title="Pin this note" disabled>Pin</button>
+          <button class="ghost-btn" data-action="toggle-split" title="Split preview (⌘\)">Split</button>
           <button class="ghost-btn" data-action="toggle-focus" data-ref="focusToggle" title="Focus mode (⌘⇧D)">Focus</button>
         </div>
       </div>
@@ -543,6 +563,14 @@ function shellTemplate(): string {
         <span class="spacer"></span>
         <span class="muted">Plain Markdown · saved to disk</span>
       </footer>
+
+      <div class="split-pane" data-ref="splitPane" hidden>
+        <div class="split-head">
+          <span class="split-title" data-ref="splitTitle">Preview</span>
+          <button class="icon-btn" data-action="close-split" aria-label="Close split preview" title="Close split">✕</button>
+        </div>
+        <div class="split-host" data-ref="splitHost"></div>
+      </div>
 
       <div class="graph-panel" data-ref="graphPanel" hidden>
         <header class="graph-head">
@@ -650,11 +678,14 @@ function shellTemplate(): string {
 function renderShell(): void {
   editor?.destroy();
   editor = null;
+  splitEditor?.destroy();
+  splitEditor = null;
   splashFill = null;
   splashLabel = null;
 
   appRoot.innerHTML = shellTemplate();
-  const root = appRoot.firstElementChild as HTMLElement;
+  const root = appRoot.querySelector<HTMLElement>(".app");
+  if (!root) throw new Error("missing app shell");
   shell = {
     root,
     vaultName: ref(root, "vaultName"),
@@ -694,6 +725,9 @@ function renderShell(): void {
     focusToggle: ref(root, "focusToggle"),
     pinNote: ref(root, "pinNote"),
     tabBar: ref(root, "tabBar"),
+    splitPane: ref(root, "splitPane"),
+    splitHost: ref(root, "splitHost"),
+    splitTitle: ref(root, "splitTitle"),
     pinned: ref(root, "pinned"),
     recent: ref(root, "recent"),
     railLinks: ref(root, "railLinks"),
@@ -760,6 +794,9 @@ function renderShell(): void {
       case "new-note":
         openPalette("new");
         break;
+      case "quick-capture":
+        openQuickCapture();
+        break;
       case "new-folder":
         openPalette("folder");
         break;
@@ -808,6 +845,12 @@ function renderShell(): void {
         break;
       case "toggle-focus":
         toggleFocusMode();
+        break;
+      case "toggle-split":
+        toggleSplit();
+        break;
+      case "close-split":
+        closeSplit();
         break;
       case "pin-note":
         togglePin();
@@ -1458,6 +1501,66 @@ async function saveNow(): Promise<void> {
   }
 }
 
+/* --------------------------------------------------------- quick capture */
+
+function closeQuickCapture(): void {
+  document.querySelector(".quick-capture")?.remove();
+}
+
+function openQuickCapture(): void {
+  closeQuickCapture();
+  const overlay = h("div", "quick-capture");
+  const box = h("div", "quick-capture-box");
+  const title = h("input", "quick-capture-title");
+  title.placeholder = "Capture title";
+  title.autocomplete = "off";
+  const body = h("textarea", "quick-capture-body");
+  body.placeholder = "Write the thought. It will be saved as Markdown.";
+  body.rows = 7;
+  const foot = h("div", "quick-capture-foot");
+  const hint = h("span", "settings-hint", "⌘↵ save · Esc cancel");
+  const cancel = h("button", "btn", "Cancel");
+  cancel.type = "button";
+  const save = h("button", "btn primary", "Save note");
+  save.type = "button";
+  const submit = async () => {
+    const clean = title.value.trim() || "Untitled capture";
+    save.disabled = true;
+    try {
+      const created = await api.createNote(clean, prefs.newNoteFolder);
+      await api.saveNote(created.path, `# ${clean}\n\n${body.value.trim()}\n`);
+      registerNote({ path: created.path, title: clean }, true);
+      closeQuickCapture();
+      await openNote(created.path);
+      editor?.focusEnd();
+      void refreshStats();
+      toast(`Captured “${clean}”.`);
+    } catch (error) {
+      save.disabled = false;
+      toast(`Could not capture the note: ${message(error)}`);
+    }
+  };
+  cancel.addEventListener("click", closeQuickCapture);
+  save.addEventListener("click", () => void submit());
+  overlay.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      closeQuickCapture();
+    } else if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+      event.preventDefault();
+      void submit();
+    }
+  });
+  overlay.addEventListener("mousedown", (event) => {
+    if (event.target === overlay) closeQuickCapture();
+  });
+  foot.append(hint, cancel, save);
+  box.append(title, body, foot);
+  overlay.append(box);
+  document.body.append(overlay);
+  title.focus();
+}
+
 /* -------------------------------------------------------------- file ops */
 
 async function askConfirm(
@@ -1795,6 +1898,47 @@ async function closeTab(index: number): Promise<void> {
     activeTab -= 1;
   }
   renderTabs();
+}
+
+function openSplit(path: string): void {
+  if (!shell) return;
+  void api
+    .readNote(path)
+    .then((content) => {
+      if (!splitEditor) {
+        splitEditor = new NoteEditor(shell!.splitHost, () => {}, {
+          onOpenLink: () => {},
+          isResolved: (target) => findNote(target) !== undefined,
+          livePreview: livePreviewOn,
+          spellcheck: false,
+        });
+        splitEditor.setReadOnly(true);
+      }
+      splitEditor.setValue(content.contents.replace(/\r\n/g, "\n"));
+      shell!.splitTitle.textContent = `Preview · ${content.title}`;
+      shell!.splitPane.hidden = false;
+      shell!.root.classList.add("split");
+    })
+    .catch((error) => toast(`Could not open split preview: ${message(error)}`));
+}
+
+function toggleSplit(): void {
+  if (!shell) return;
+  if (shell.root.classList.contains("split")) {
+    closeSplit();
+  } else if (current) {
+    openSplit(current.path);
+  } else {
+    toast("Open a note first.");
+  }
+}
+
+function closeSplit(): void {
+  if (!shell) return;
+  shell.root.classList.remove("split");
+  shell.splitPane.hidden = true;
+  splitEditor?.destroy();
+  splitEditor = null;
 }
 
 function updateNavButtons(): void {
@@ -3488,6 +3632,11 @@ function builtinActions(): PaletteAction[] {
       run: () => openPalette("new"),
     },
     {
+      title: "Quick capture",
+      hint: "⌘⇧C",
+      run: () => openQuickCapture(),
+    },
+    {
       title: "New folder",
       hint: "⌘⇧N",
       run: () => openPalette("folder"),
@@ -3496,6 +3645,11 @@ function builtinActions(): PaletteAction[] {
       title: focusMode ? "Exit focus mode" : "Enter focus mode",
       hint: "⌘⇧D",
       run: () => toggleFocusMode(),
+    },
+    {
+      title: "Toggle split preview",
+      hint: "⌘\\",
+      run: () => toggleSplit(),
     },
     {
       title: "Toggle link graph",
@@ -3750,6 +3904,9 @@ function bindGlobalKeys(): void {
     } else if (key === "f" && event.shiftKey) {
       event.preventDefault();
       focusSearch();
+    } else if (key === "\\") {
+      event.preventDefault();
+      toggleSplit();
     } else if (key === "d" && event.shiftKey) {
       event.preventDefault();
       toggleFocusMode();

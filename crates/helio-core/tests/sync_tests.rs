@@ -362,6 +362,33 @@ fn corrupt_local_sync_state_is_recoverable_from_the_file() {
 }
 
 #[test]
+fn a_locally_deleted_note_is_not_resurrected_by_a_pull() {
+    let a_dir = tempfile::tempdir().unwrap();
+    let b_dir = tempfile::tempdir().unwrap();
+    let shared = tempfile::tempdir().unwrap();
+    let a_root = a_dir.path();
+    let b_root = b_dir.path();
+    write(a_root, "note.md", "# Note\n\nkeep me\n");
+
+    let mut a = SyncEngine::open(a_root).unwrap();
+    let mut a_index = index(a_root);
+    a.sync_folder(shared.path(), &mut a_index, &id_list(&["note.md"]))
+        .unwrap();
+    let mut b = SyncEngine::open(b_root).unwrap();
+    let mut b_index = index(b_root);
+    b.sync_folder(shared.path(), &mut b_index, &[]).unwrap();
+    assert!(b_root.join("note.md").is_file());
+
+    fs::remove_file(b_root.join("note.md")).unwrap();
+    b_index.sync(|_| {}).unwrap();
+    b.sync_folder(shared.path(), &mut b_index, &[]).unwrap();
+    assert!(
+        !b_root.join("note.md").exists(),
+        "a local deletion must not be undone by an older peer snapshot"
+    );
+}
+
+#[test]
 fn rename_is_not_propagated_yet() {
     let a_dir = tempfile::tempdir().unwrap();
     let b_dir = tempfile::tempdir().unwrap();
