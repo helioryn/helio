@@ -5,7 +5,7 @@
 //! by the private licence service and is never in this repository.
 
 use base64::Engine as _;
-use ed25519_dalek::{Signature, Verifier, VerifyingKey};
+use ring::signature::{UnparsedPublicKey, ED25519};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -59,15 +59,13 @@ pub fn verify_token(token: &str, now_ms: i64) -> Result<LicensePayload, String> 
     let public_bytes: [u8; 32] = public_bytes
         .try_into()
         .map_err(|_| "the embedded licence public key has the wrong length".to_string())?;
-    let verifying_key = VerifyingKey::from_bytes(&public_bytes)
-        .map_err(|_| "the embedded licence public key is invalid".to_string())?;
-    verify_with_key(token, now_ms, &verifying_key)
+    verify_with_key(token, now_ms, &public_bytes)
 }
 
 fn verify_with_key(
     token: &str,
     now_ms: i64,
-    verifying_key: &VerifyingKey,
+    verifying_key: &[u8; 32],
 ) -> Result<LicensePayload, String> {
     let token = token.trim();
     if token.is_empty() {
@@ -85,10 +83,11 @@ fn verify_with_key(
     let signature_bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
         .decode(sig_b64)
         .map_err(|_| "the licence signature is not valid base64url".to_string())?;
-    let signature = Signature::from_slice(&signature_bytes)
-        .map_err(|_| "the licence signature has the wrong length".to_string())?;
-    verifying_key
-        .verify(&payload_bytes, &signature)
+    if signature_bytes.len() != 64 {
+        return Err("the licence signature has the wrong length".into());
+    }
+    UnparsedPublicKey::new(&ED25519, verifying_key)
+        .verify(&payload_bytes, &signature_bytes)
         .map_err(|_| "the licence signature is not valid".to_string())?;
 
     let payload: LicensePayload = serde_json::from_slice(&payload_bytes)
@@ -176,59 +175,40 @@ fn now_ms() -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ed25519_dalek::{Signer, SigningKey};
 
-    fn test_verifier() -> SigningKey {
-        SigningKey::from_bytes(&[7u8; 32])
-    }
+    const TEST_PUBLIC_KEY: &str = "hBrfvdE96yH2wpUE22l4uhzgcjc9O2z6uJnUE6oBApw=";
+    const VALID: &str = "eyJ2IjoxLCJpZCI6ImxpY190ZXN0IiwiZWRpdGlvbiI6InBybyIsImVudGl0bGVtZW50cyI6WyJzcGxpdCIsInVubGlua2VkIl0sImlzc3VlZF9hdF9tcyI6MSwidXBkYXRlc191bnRpbF9tcyI6bnVsbCwiZXhwaXJlc19hdF9tcyI6MTB9.iv6TmXV7bsidIT4ng2WZIiekInhPO8BPQXzegDgeNGOjasLoKzsCCt0qHinNaLVK7wsQ7P-2iMwNAdHmwFHdDg";
+    const BAD_VERSION: &str = "eyJ2IjoyLCJpZCI6ImxpY190ZXN0IiwiZWRpdGlvbiI6InBybyIsImVudGl0bGVtZW50cyI6WyJzcGxpdCIsInVubGlua2VkIl0sImlzc3VlZF9hdF9tcyI6MSwidXBkYXRlc191bnRpbF9tcyI6bnVsbCwiZXhwaXJlc19hdF9tcyI6MTB9.2gX5i7wDXoBD4EChrHgT29Mam8cWStMWMvM6CLEFdR6cjnEDvQT3Sv06__AojhZjRAcOUMxDO8B_q89YxRmZAQ";
+    const FREE: &str = "eyJ2IjoxLCJpZCI6ImxpY190ZXN0IiwiZWRpdGlvbiI6ImZyZWUiLCJlbnRpdGxlbWVudHMiOlsic3BsaXQiLCJ1bmxpbmtlZCJdLCJpc3N1ZWRfYXRfbXMiOjEsInVwZGF0ZXNfdW50aWxfbXMiOm51bGwsImV4cGlyZXNfYXRfbXMiOjEwfQ.646tGwgLXkuZ9GN1ABFnGd2Xs0k6bFG-LVRQFP9-97UPHcWngzNYB-jlXUro5uD-e1_crJ97ZFtMGerA-fT5CQ";
 
-    fn token(payload: &LicensePayload, key: &SigningKey) -> String {
-        let bytes = serde_json::to_vec(payload).unwrap();
-        let sig = key.sign(&bytes);
-        format!(
-            "{}.{}",
-            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes),
-            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(sig.to_bytes())
-        )
+    fn key() -> [u8; 32] {
+        base64::engine::general_purpose::STANDARD
+            .decode(TEST_PUBLIC_KEY)
+            .unwrap()
+            .try_into()
+            .unwrap()
     }
 
     #[test]
     fn verifies_a_signed_licence_and_its_expiry() {
-        let key = test_verifier();
-        let payload = LicensePayload {
-            v: 1,
-            id: "lic_test".into(),
-            edition: "pro".into(),
-            entitlements: vec!["split".into(), "unlinked".into()],
-            issued_at_ms: 1,
-            updates_until_ms: None,
-            expires_at_ms: Some(10),
-        };
-        let token = token(&payload, &key);
-        let verified = verify_with_key(&token, 2, &key.verifying_key()).unwrap();
+        let verified = verify_with_key(VALID, 2, &key()).unwrap();
         assert_eq!(verified.id, "lic_test");
-        assert!(verify_with_key(&token, 11, &key.verifying_key()).is_err());
+        assert_eq!(verified.entitlements, vec!["split", "unlinked"]);
+        assert!(verify_with_key(VALID, 11, &key()).is_err());
+    }
 
-        let mut tampered = token;
+    #[test]
+    fn rejects_tampering_and_wrong_keys() {
+        let mut tampered = VALID.to_string();
         tampered.push('x');
-        assert!(verify_with_key(&tampered, 2, &key.verifying_key()).is_err());
+        assert!(verify_with_key(&tampered, 2, &key()).is_err());
+        let wrong = [9u8; 32];
+        assert!(verify_with_key(VALID, 2, &wrong).is_err());
     }
 
     #[test]
     fn rejects_unknown_versions_and_editions() {
-        let key = test_verifier();
-        let mut payload = LicensePayload {
-            v: 2,
-            id: "lic_test".into(),
-            edition: "pro".into(),
-            entitlements: vec![],
-            issued_at_ms: 1,
-            updates_until_ms: None,
-            expires_at_ms: None,
-        };
-        assert!(verify_with_key(&token(&payload, &key), 2, &key.verifying_key()).is_err());
-        payload.v = 1;
-        payload.edition = "free".into();
-        assert!(verify_with_key(&token(&payload, &key), 2, &key.verifying_key()).is_err());
+        assert!(verify_with_key(BAD_VERSION, 2, &key()).is_err());
+        assert!(verify_with_key(FREE, 2, &key()).is_err());
     }
 }
