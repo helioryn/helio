@@ -12,7 +12,7 @@ means blocking a public 1.0 desktop release, not the current alpha.
 | Fix sync deletion and rename propagation | L | Loro doc lifecycle, tombstones, path mapping | Prevents resurrected notes and duplicate CRDT state; makes sync usable | Yes |
 | Sync conflict/status UI and recovery path | M | Sync reporting, per-note state | Users can see what merged, what was refused, and how to recover | Yes |
 | Crash-safety tests for save/index/sync (kill -9 mid-write) | M | Test harness | Proves atomic writes and resumable index, not just claims them | Yes |
-| Backup/restore and "export compendium" command | S–M | None | A safety net before sync or migration; exit rights | Yes |
+| Backup/restore and "export Helio folder" command | S–M | None | A safety net before sync or migration; exit rights | Yes |
 | Sync UI labelled experimental until P0 sync lands | S | None | Honest expectations; avoids data loss in normal use | Yes |
 | Stronger CSP: nonces or hashes for scripts/styles; remove `unsafe-inline` where possible | M | Frontend bootstrap refactor | Reduces XSS impact inside the webview | No (1.0 hardening) |
 | Frontend error boundary and global failure surface | S | None | A crash in one panel does not blank the app | No |

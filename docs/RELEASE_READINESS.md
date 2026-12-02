@@ -13,7 +13,7 @@ Status legend: **Ready** · **Partial** · **Missing** · **Blocked**
 | Editor | Partial | CodeMirror 6, live preview, autosave, wiki links | No tabs/splits, table editing, attachment preview, block refs |
 | File management | Partial | Create note/folder | No rename, move, delete, drag-drop |
 | Search | Partial | FTS5 BM25, snippets, tags, prefix/phrase | No scoping, history, saved searches, boolean UI |
-| Graph/backlinks | Ready | Local + compendium graph, ghosts, backlinks | No filters, clustering, or graph performance gate |
+| Graph/backlinks | Ready | Local + Helio folder graph, ghosts, backlinks | No filters, clustering, or graph performance gate |
 | Properties/frontmatter | Partial | Parsed and indexed; raw YAML editable | No properties UI or validation |
 | Settings | Ready | Theme, font, measure, autosave, index rebuild, About | No sync/account settings beyond folder |
 | Plugins | Partial | Declarative + WASM, grants, re-consent, audit | No SDK, registry, signing, or JS tier |
@@ -36,7 +36,7 @@ pass; updater or a documented manual update path.
 | Area | Status | Evidence | Gap |
 |---|---|---|---|
 | Android build | Ready (preview) | arm64 debug + signed release APK, ~38 MB | x86_64/armeabi-v7a not shipped; Play AAB not published |
-| Android runtime | Partial | Welcome, sample compendium, drawer, edit/autosave, restart on emulator | No physical-device QA, no tablet layout, no SAF import |
+| Android runtime | Partial | Welcome, sample Helio folder, drawer, edit/autosave, restart on emulator | No physical-device QA, no tablet layout, no SAF import |
 | Android sync | Missing | Sync settings hidden on mobile | No folder picker or relay |
 | Android distribution | Partial | GitHub pre-release APK, sideload; in-app update check opens the signed APK | Local preview key, no Play listing, no silent install |
 | iOS | Missing | None | Everything |

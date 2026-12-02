@@ -43,10 +43,10 @@ plausible deniability.
   supported, then atomically rename over the target.
 - The nearest existing ancestor is canonicalized before directories are created,
   and the parent is canonicalized after; a symlinked directory cannot redirect a
-  write outside the compendium.
+  write outside the Helio folder.
 - `.helio`, `.helio/sync`, and `.helio/plugins` refuse to be symlinks and must
-  resolve inside the compendium.
-- Plugin reads use a checked read that resolves inside the compendium; plugin
+  resolve inside the Helio folder.
+- Plugin reads use a checked read that resolves inside the Helio folder; plugin
   writes are limited to watched notes. `.helio`, hidden paths, and symlinks are
   refused and audited.
 - Sync import sanitizes peer paths, skips hidden/escaping paths, caps bundles at
@@ -59,7 +59,7 @@ plausible deniability.
   sequences, so a style grant cannot make network requests.
 - **WASM tier:** a module with no WASI, a 64 MiB memory ceiling, and a fuel
   budget. All host calls check a capability on every invocation.
-- Capabilities are per-compendium, explicit, revocable, and re-consented when a
+- Capabilities are per-Helio, explicit, revocable, and re-consented when a
   plugin update adds one. Every check and denial is written to an audit log.
 - Plugin code never runs in the webview and cannot reach the DOM directly; UI
   surfaces are declarative.
@@ -96,8 +96,8 @@ plausible deniability.
 | `net:<host>` (planned) | Outbound request to one host | Not implemented; no network host function exists |
 | `background` (planned) | Run without user action | Not implemented |
 
-A plugin is inert until granted. A grant is scoped to one compendium and stored
-in `.helio/plugins/grants.json`; removing the compendium removes the grant.
+A plugin is inert until granted. A grant is scoped to one Helio folder and stored
+in `.helio/plugins/grants.json`; removing the Helio folder removes the grant.
 There is no implicit "app access" and no ambient network.
 
 **Known weakness:** the WASM host ABI is young and not independently reviewed.

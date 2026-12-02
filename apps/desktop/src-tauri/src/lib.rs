@@ -308,13 +308,14 @@ fn config_file(app: &AppHandle) -> Result<PathBuf, String> {
         .app_config_dir()
         .map_err(|e| format!("no config dir: {e}"))?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    Ok(dir.join("last-compendium.txt"))
+    Ok(dir.join("last-helio.txt"))
 }
 
 fn save_last_compendium(app: &AppHandle, root: &Path) {
     if let Ok(path) = config_file(app) {
         if std::fs::write(&path, root.display().to_string()).is_ok() {
-            // One-time cleanup of the pre-rename config file.
+            // One-time cleanup of pre-rename config files.
+            let _ = std::fs::remove_file(path.with_file_name("last-compendium.txt"));
             let _ = std::fs::remove_file(path.with_file_name("last-vault.txt"));
         }
     }
@@ -323,7 +324,8 @@ fn save_last_compendium(app: &AppHandle, root: &Path) {
 fn load_last_compendium(app: &AppHandle) -> Option<String> {
     let path = config_file(app).ok()?;
     let text = std::fs::read_to_string(&path)
-        // Read the old name once so an existing compendium still auto-opens.
+        // Read an old name once so existing installs still auto-open.
+        .or_else(|_| std::fs::read_to_string(path.with_file_name("last-compendium.txt")))
         .or_else(|_| std::fs::read_to_string(path.with_file_name("last-vault.txt")))
         .ok()?;
     let text = text.trim().to_string();
@@ -414,7 +416,7 @@ async fn open_vault(
         let mut session = state
             .session
             .lock()
-            .map_err(|_| "compendium lock poisoned")?;
+            .map_err(|_| "Helio lock poisoned")?;
         *session = Some(Session { vault, index });
     }
     // Dropping the previous watcher outside the lock; it joins its thread.
@@ -436,8 +438,8 @@ async fn open_vault(
 async fn plugins(state: State<'_, AppState>) -> Result<PluginsView, String> {
     let session = state.session.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let guard = session.lock().map_err(|_| "compendium lock poisoned")?;
-        let s = guard.as_ref().ok_or("no compendium is open")?;
+        let guard = session.lock().map_err(|_| "Helio lock poisoned")?;
+        let s = guard.as_ref().ok_or("no Helio folder is open")?;
         let host = PluginHost::load(s.vault.root()).map_err(|e| e.to_string())?;
         Ok::<_, String>(plugins_view(&host))
     })
@@ -449,8 +451,8 @@ async fn plugins(state: State<'_, AppState>) -> Result<PluginsView, String> {
 async fn grant_plugin(id: String, state: State<'_, AppState>) -> Result<PluginsView, String> {
     let session = state.session.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let guard = session.lock().map_err(|_| "compendium lock poisoned")?;
-        let s = guard.as_ref().ok_or("no compendium is open")?;
+        let guard = session.lock().map_err(|_| "Helio lock poisoned")?;
+        let s = guard.as_ref().ok_or("no Helio folder is open")?;
         let mut host = PluginHost::load(s.vault.root()).map_err(|e| e.to_string())?;
         host.grant(&id).map_err(|e| e.to_string())?;
         Ok::<_, String>(plugins_view(&host))
@@ -463,8 +465,8 @@ async fn grant_plugin(id: String, state: State<'_, AppState>) -> Result<PluginsV
 async fn revoke_plugin(id: String, state: State<'_, AppState>) -> Result<PluginsView, String> {
     let session = state.session.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let guard = session.lock().map_err(|_| "compendium lock poisoned")?;
-        let s = guard.as_ref().ok_or("no compendium is open")?;
+        let guard = session.lock().map_err(|_| "Helio lock poisoned")?;
+        let s = guard.as_ref().ok_or("no Helio folder is open")?;
         let mut host = PluginHost::load(s.vault.root()).map_err(|e| e.to_string())?;
         host.revoke(&id).map_err(|e| e.to_string())?;
         Ok::<_, String>(plugins_view(&host))
@@ -477,8 +479,8 @@ async fn revoke_plugin(id: String, state: State<'_, AppState>) -> Result<Plugins
 async fn install_example_plugin(state: State<'_, AppState>) -> Result<PluginsView, String> {
     let session = state.session.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let guard = session.lock().map_err(|_| "compendium lock poisoned")?;
-        let s = guard.as_ref().ok_or("no compendium is open")?;
+        let guard = session.lock().map_err(|_| "Helio lock poisoned")?;
+        let s = guard.as_ref().ok_or("no Helio folder is open")?;
         plugins::install_example(s.vault.root()).map_err(|e| e.to_string())?;
         let host = PluginHost::load(s.vault.root()).map_err(|e| e.to_string())?;
         Ok::<_, String>(plugins_view(&host))
@@ -495,8 +497,8 @@ async fn run_plugin_command(
 ) -> Result<PluginRunDto, String> {
     let session = state.session.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let mut guard = session.lock().map_err(|_| "compendium lock poisoned")?;
-        let s = guard.as_mut().ok_or("no compendium is open")?;
+        let mut guard = session.lock().map_err(|_| "Helio lock poisoned")?;
+        let s = guard.as_mut().ok_or("no Helio folder is open")?;
         let mut host = PluginHost::load(s.vault.root()).map_err(|e| e.to_string())?;
         let outcome = host
             .run(&mut s.index, &plugin, &command)
@@ -515,8 +517,8 @@ async fn run_plugin_command(
 async fn plugin_styles(state: State<'_, AppState>) -> Result<String, String> {
     let session = state.session.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let guard = session.lock().map_err(|_| "compendium lock poisoned")?;
-        let s = guard.as_ref().ok_or("no compendium is open")?;
+        let guard = session.lock().map_err(|_| "Helio lock poisoned")?;
+        let s = guard.as_ref().ok_or("no Helio folder is open")?;
         let host = PluginHost::load(s.vault.root()).map_err(|e| e.to_string())?;
         Ok::<_, String>(host.styles())
     })
@@ -530,8 +532,8 @@ async fn plugin_styles(state: State<'_, AppState>) -> Result<String, String> {
 async fn sync_now(folder: String, state: State<'_, AppState>) -> Result<SyncReport, String> {
     let session = state.session.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let mut guard = session.lock().map_err(|_| "compendium lock poisoned")?;
-        let s = guard.as_mut().ok_or("no compendium is open")?;
+        let mut guard = session.lock().map_err(|_| "Helio lock poisoned")?;
+        let s = guard.as_mut().ok_or("no Helio folder is open")?;
         let paths: Vec<String> = s
             .index
             .note_list()
@@ -556,8 +558,8 @@ async fn backup_compendium(
 ) -> Result<BackupDto, String> {
     let session = state.session.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let guard = session.lock().map_err(|_| "compendium lock poisoned")?;
-        let s = guard.as_ref().ok_or("no compendium is open")?;
+        let guard = session.lock().map_err(|_| "Helio lock poisoned")?;
+        let s = guard.as_ref().ok_or("no Helio folder is open")?;
         let report = helio_core::backup::create(&s.vault, Path::new(&destination))
             .map_err(|e| e.to_string())?;
         Ok::<_, String>(BackupDto {
@@ -582,9 +584,9 @@ async fn restore_compendium(
         let guard = state
             .session
             .lock()
-            .map_err(|_| "compendium lock poisoned")?;
+            .map_err(|_| "Helio lock poisoned")?;
         if guard.is_none() {
-            return Err("no compendium is open".into());
+            return Err("no Helio folder is open".into());
         }
     }
     let restore_to = destination.clone();
@@ -606,8 +608,8 @@ async fn rebuild_index(app: AppHandle, state: State<'_, AppState>) -> Result<Vau
         let mut guard = state
             .session
             .lock()
-            .map_err(|_| "compendium lock poisoned")?;
-        let session = guard.take().ok_or("no compendium is open")?;
+            .map_err(|_| "Helio lock poisoned")?;
+        let session = guard.take().ok_or("no Helio folder is open")?;
         session.vault.root().to_path_buf()
     };
     Index::reset(&root).map_err(|e| e.to_string())?;
@@ -665,8 +667,8 @@ async fn create_sample_vault(
 async fn list_notes(state: State<'_, AppState>) -> Result<Vec<NoteMeta>, String> {
     let session = state.session.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let guard = session.lock().map_err(|_| "compendium lock poisoned")?;
-        let s = guard.as_ref().ok_or("no compendium is open")?;
+        let guard = session.lock().map_err(|_| "Helio lock poisoned")?;
+        let s = guard.as_ref().ok_or("no Helio folder is open")?;
         let notes = s.index.note_list().map_err(|e| e.to_string())?;
         Ok::<_, String>(notes.iter().map(to_meta).collect())
     })
@@ -678,8 +680,8 @@ async fn list_notes(state: State<'_, AppState>) -> Result<Vec<NoteMeta>, String>
 async fn read_note(path: String, state: State<'_, AppState>) -> Result<NoteContent, String> {
     let session = state.session.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let guard = session.lock().map_err(|_| "compendium lock poisoned")?;
-        let s = guard.as_ref().ok_or("no compendium is open")?;
+        let guard = session.lock().map_err(|_| "Helio lock poisoned")?;
+        let s = guard.as_ref().ok_or("no Helio folder is open")?;
         let row = s
             .index
             .note_by_path(&path)
@@ -706,8 +708,8 @@ async fn save_note(
 ) -> Result<SaveResult, String> {
     let session = state.session.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let mut guard = session.lock().map_err(|_| "compendium lock poisoned")?;
-        let s = guard.as_mut().ok_or("no compendium is open")?;
+        let mut guard = session.lock().map_err(|_| "Helio lock poisoned")?;
+        let s = guard.as_mut().ok_or("no Helio folder is open")?;
         let stats = s
             .index
             .save_note(&path, &contents)
@@ -739,8 +741,8 @@ async fn delete_note(
 ) -> Result<DeletedNoteDto, String> {
     let session = state.session.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let mut guard = session.lock().map_err(|_| "compendium lock poisoned")?;
-        let s = guard.as_mut().ok_or("no compendium is open")?;
+        let mut guard = session.lock().map_err(|_| "Helio lock poisoned")?;
+        let s = guard.as_mut().ok_or("no Helio folder is open")?;
         let trashed = s.index.delete_note(&path).map_err(|e| e.to_string())?;
         Ok::<_, String>(DeletedNoteDto {
             path: trashed.original_rel,
@@ -760,8 +762,8 @@ async fn move_note(
 ) -> Result<NoteContent, String> {
     let session = state.session.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let mut guard = session.lock().map_err(|_| "compendium lock poisoned")?;
-        let s = guard.as_mut().ok_or("no compendium is open")?;
+        let mut guard = session.lock().map_err(|_| "Helio lock poisoned")?;
+        let s = guard.as_mut().ok_or("no Helio folder is open")?;
         let rel = s.index.move_note(&from, &to).map_err(|e| e.to_string())?;
         let row = s
             .index
@@ -786,8 +788,8 @@ async fn move_note(
 async fn restore_note(trash_id: String, state: State<'_, AppState>) -> Result<NoteContent, String> {
     let session = state.session.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let mut guard = session.lock().map_err(|_| "compendium lock poisoned")?;
-        let s = guard.as_mut().ok_or("no compendium is open")?;
+        let mut guard = session.lock().map_err(|_| "Helio lock poisoned")?;
+        let s = guard.as_mut().ok_or("no Helio folder is open")?;
         let rel = s.index.restore_note(&trash_id).map_err(|e| e.to_string())?;
         let row = s
             .index
@@ -823,8 +825,8 @@ fn clean_folder(folder: &str) -> Result<String, String> {
 async fn create_folder(path: String, state: State<'_, AppState>) -> Result<String, String> {
     let session = state.session.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let guard = session.lock().map_err(|_| "compendium lock poisoned")?;
-        let s = guard.as_ref().ok_or("no compendium is open")?;
+        let guard = session.lock().map_err(|_| "Helio lock poisoned")?;
+        let s = guard.as_ref().ok_or("no Helio folder is open")?;
         let rel = clean_folder(&path)?;
         std::fs::create_dir_all(s.vault.root().join(&rel)).map_err(|e| e.to_string())?;
         Ok::<_, String>(rel)
@@ -841,8 +843,8 @@ async fn create_note(
 ) -> Result<NoteContent, String> {
     let session = state.session.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let mut guard = session.lock().map_err(|_| "compendium lock poisoned")?;
-        let s = guard.as_mut().ok_or("no compendium is open")?;
+        let mut guard = session.lock().map_err(|_| "Helio lock poisoned")?;
+        let s = guard.as_mut().ok_or("no Helio folder is open")?;
 
         let title = title
             .trim()
@@ -892,8 +894,8 @@ async fn create_note(
 async fn create_note_at(target: String, state: State<'_, AppState>) -> Result<NoteContent, String> {
     let session = state.session.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let mut guard = session.lock().map_err(|_| "compendium lock poisoned")?;
-        let s = guard.as_mut().ok_or("no compendium is open")?;
+        let mut guard = session.lock().map_err(|_| "Helio lock poisoned")?;
+        let s = guard.as_mut().ok_or("no Helio folder is open")?;
 
         let target = target.trim().trim_matches('/');
         let target = target.strip_suffix(".md").unwrap_or(target);
@@ -941,8 +943,8 @@ async fn search(
 ) -> Result<Vec<SearchHitDto>, String> {
     let session = state.session.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let guard = session.lock().map_err(|_| "compendium lock poisoned")?;
-        let s = guard.as_ref().ok_or("no compendium is open")?;
+        let guard = session.lock().map_err(|_| "Helio lock poisoned")?;
+        let s = guard.as_ref().ok_or("no Helio folder is open")?;
         let hits = s
             .index
             .search(&SearchQuery {
@@ -971,8 +973,8 @@ async fn search(
 async fn backlinks(path: String, state: State<'_, AppState>) -> Result<Vec<NoteMeta>, String> {
     let session = state.session.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let guard = session.lock().map_err(|_| "compendium lock poisoned")?;
-        let s = guard.as_ref().ok_or("no compendium is open")?;
+        let guard = session.lock().map_err(|_| "Helio lock poisoned")?;
+        let s = guard.as_ref().ok_or("no Helio folder is open")?;
         let rows = s.index.backlinks(&path).map_err(|e| e.to_string())?;
         Ok::<_, String>(rows.iter().map(to_meta).collect())
     })
@@ -1005,8 +1007,8 @@ async fn read_attachment(
     use base64::Engine as _;
     let session = state.session.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let guard = session.lock().map_err(|_| "compendium lock poisoned")?;
-        let s = guard.as_ref().ok_or("no compendium is open")?;
+        let guard = session.lock().map_err(|_| "Helio lock poisoned")?;
+        let s = guard.as_ref().ok_or("no Helio folder is open")?;
         let bytes = s.vault.read_asset(&path).map_err(|e| e.to_string())?;
         Ok::<_, String>(AttachmentDto {
             path,
@@ -1021,8 +1023,8 @@ async fn read_attachment(
 async fn history(path: String, state: State<'_, AppState>) -> Result<Vec<HistoryDto>, String> {
     let session = state.session.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let guard = session.lock().map_err(|_| "compendium lock poisoned")?;
-        let s = guard.as_ref().ok_or("no compendium is open")?;
+        let guard = session.lock().map_err(|_| "Helio lock poisoned")?;
+        let s = guard.as_ref().ok_or("no Helio folder is open")?;
         let rows = s.index.history(&path).map_err(|e| e.to_string())?;
         Ok::<_, String>(
             rows.into_iter()
@@ -1046,8 +1048,8 @@ async fn restore_history(
 ) -> Result<NoteContent, String> {
     let session = state.session.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let mut guard = session.lock().map_err(|_| "compendium lock poisoned")?;
-        let s = guard.as_mut().ok_or("no compendium is open")?;
+        let mut guard = session.lock().map_err(|_| "Helio lock poisoned")?;
+        let s = guard.as_mut().ok_or("no Helio folder is open")?;
         s.index
             .restore_history(&path, &id)
             .map_err(|e| e.to_string())?;
@@ -1073,8 +1075,8 @@ async fn restore_history(
 async fn unlinked(path: String, state: State<'_, AppState>) -> Result<Vec<NoteMeta>, String> {
     let session = state.session.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let guard = session.lock().map_err(|_| "compendium lock poisoned")?;
-        let s = guard.as_ref().ok_or("no compendium is open")?;
+        let guard = session.lock().map_err(|_| "Helio lock poisoned")?;
+        let s = guard.as_ref().ok_or("no Helio folder is open")?;
         let rows = s.index.unlinked_mentions(&path, 30).map_err(|e| e.to_string())?;
         Ok::<_, String>(rows.iter().map(to_meta).collect())
     })
@@ -1086,8 +1088,8 @@ async fn unlinked(path: String, state: State<'_, AppState>) -> Result<Vec<NoteMe
 async fn headings(path: String, state: State<'_, AppState>) -> Result<Vec<HeadingDto>, String> {
     let session = state.session.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let guard = session.lock().map_err(|_| "compendium lock poisoned")?;
-        let s = guard.as_ref().ok_or("no compendium is open")?;
+        let guard = session.lock().map_err(|_| "Helio lock poisoned")?;
+        let s = guard.as_ref().ok_or("no Helio folder is open")?;
         let rows = s.index.headings(&path).map_err(|e| e.to_string())?;
         Ok::<_, String>(
             rows.into_iter()
@@ -1103,8 +1105,8 @@ async fn headings(path: String, state: State<'_, AppState>) -> Result<Vec<Headin
 async fn outgoing(path: String, state: State<'_, AppState>) -> Result<Vec<LinkDto>, String> {
     let session = state.session.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let guard = session.lock().map_err(|_| "compendium lock poisoned")?;
-        let s = guard.as_ref().ok_or("no compendium is open")?;
+        let guard = session.lock().map_err(|_| "Helio lock poisoned")?;
+        let s = guard.as_ref().ok_or("no Helio folder is open")?;
         let links = s.index.outgoing_links(&path).map_err(|e| e.to_string())?;
         Ok::<_, String>(
             links
@@ -1143,8 +1145,8 @@ async fn graph(
 ) -> Result<GraphDto, String> {
     let session = state.session.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let guard = session.lock().map_err(|_| "compendium lock poisoned")?;
-        let s = guard.as_ref().ok_or("no compendium is open")?;
+        let guard = session.lock().map_err(|_| "Helio lock poisoned")?;
+        let s = guard.as_ref().ok_or("no Helio folder is open")?;
         let raw = if whole {
             s.index.graph(None, 1, 300).map_err(|e| e.to_string())?
         } else {
@@ -1187,8 +1189,8 @@ async fn sync_external(
 ) -> Result<SyncOutcome, String> {
     let session = state.session.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let mut guard = session.lock().map_err(|_| "compendium lock poisoned")?;
-        let s = guard.as_mut().ok_or("no compendium is open")?;
+        let mut guard = session.lock().map_err(|_| "Helio lock poisoned")?;
+        let s = guard.as_mut().ok_or("no Helio folder is open")?;
         let stats = s.index.sync_paths(&paths).map_err(|e| e.to_string())?;
         let mut updates = Vec::new();
         let mut removed = Vec::new();
@@ -1293,8 +1295,8 @@ fn system_accent() -> Option<String> {
 async fn vault_stats(state: State<'_, AppState>) -> Result<StatsDto, String> {
     let session = state.session.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let guard = session.lock().map_err(|_| "compendium lock poisoned")?;
-        let s = guard.as_ref().ok_or("no compendium is open")?;
+        let guard = session.lock().map_err(|_| "Helio lock poisoned")?;
+        let s = guard.as_ref().ok_or("no Helio folder is open")?;
         let counts = s.index.stats().map_err(|e| e.to_string())?;
         Ok::<_, String>(StatsDto {
             notes: counts.notes,
@@ -1369,7 +1371,7 @@ const SAMPLE_NOTES: &[(&str, &str)] = &[
 Helio is a local-first notebook: your notes are plain Markdown files in a folder you own.
 
 - Press **⌘K** to jump between notes.
-- Press **⌘⇧F** to search every word in your compendium.
+- Press **⌘⇧F** to search every word in your Helio.
 - Press **⌘N** for a new note, **⌘S** to save immediately.
 - Write links like [[Projects/Helio]] and [[Areas/Writing]]; missing ones show up as ghost links.
 - Everything is indexed locally. Nothing leaves this machine.
@@ -1489,7 +1491,7 @@ fn open(vault: &Path) -> Result<Index> {
 | Keys | Action |
 |---|---|
 | ⌘K | Quick open |
-| ⌘⇧F | Search the compendium |
+| ⌘⇧F | Search all notes |
 | ⌘N | New note |
 | ⌘⇧N | New folder |
 | ⌘S | Save now |

@@ -28,7 +28,7 @@ Only through an action you take:
   snapshot JSON there. Helio does not operate or see that service. The planned
   hosted relay is end-to-end encrypted and opt-in.
 - **A plugin with a network capability.** Plugins are inert until you grant
-  capabilities for this compendium. A plugin can only reach `net:<host>` if that
+  capabilities for this Helio folder. A plugin can only reach `net:<host>` if that
   capability is granted; grants are visible in Settings → Plugins and capability
   checks and denials are written to `.helio/plugins/audit.log`. The shipped
   tiers are declarative (no code) and WASM (no WASI and no network import at all
@@ -48,7 +48,7 @@ designed so it stores ciphertext it cannot read.
 
 ## Deleting your data
 
-Delete the compendium folder to remove everything. Delete `.helio/` to remove the
+Delete the Helio folder folder to remove everything. Delete `.helio/` to remove the
 index, sync state and plugins while keeping your Markdown. Uninstalling the app
 removes neither.
 

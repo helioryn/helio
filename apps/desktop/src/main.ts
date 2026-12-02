@@ -307,7 +307,7 @@ async function boot(): Promise<void> {
     window.setTimeout(() => void checkForUpdates(false), 5000);
   }
 
-  showSplash("Opening your compendium…");
+  showSplash("Opening your Helio…");
   try {
     const existing = await api.restoreVault();
     if (existing) {
@@ -356,9 +356,9 @@ function renderWelcome(error?: string): void {
           ${
             isMobilePreview
               ? ""
-              : '<button class="btn primary" data-welcome="pick">Choose a compendium</button>'
+              : '<button class="btn primary" data-welcome="pick">Choose a Helio folder</button>'
           }
-          <button class="btn ${isMobilePreview ? "primary" : ""}" data-welcome="sample">Create a sample compendium</button>
+          <button class="btn ${isMobilePreview ? "primary" : ""}" data-welcome="sample">Create a sample Helio folder</button>
         </div>
         <p class="hint" data-welcome="hint"></p>
       </div>
@@ -369,7 +369,7 @@ function renderWelcome(error?: string): void {
     hint.textContent = error
       ? `Could not open: ${error}`
       : isMobilePreview
-        ? "Mobile preview: start with the sample compendium. Importing an existing vault is not wired up yet."
+        ? "Mobile preview: start with the sample Helio. Importing an existing vault is not wired up yet."
         : "Plain Markdown in a folder you own. Nothing leaves this machine.";
   }
   appRoot
@@ -385,7 +385,7 @@ async function pickVault(): Promise<void> {
     const picked = await openDialog({
       directory: true,
       multiple: false,
-      title: "Choose a compendium folder",
+      title: "Choose a Helio folder",
     });
     if (typeof picked === "string" && picked.length > 0) {
       await startOpen(picked, false);
@@ -396,7 +396,7 @@ async function pickVault(): Promise<void> {
 }
 
 async function startOpen(path: string | null, sample: boolean): Promise<void> {
-  showSplash(sample ? "Creating your sample compendium…" : "Opening compendium…");
+  showSplash(sample ? "Creating your sample Helio…" : "Opening Helio…");
   try {
     const next = sample ? await api.createSampleVault() : await api.openVault(path!);
     await enterVault(next);
@@ -576,7 +576,7 @@ function shellTemplate(): string {
         <header class="graph-head">
           <div class="seg">
             <button class="active" data-action="graph-local" data-ref="graphLocal">Local</button>
-            <button data-action="graph-all" data-ref="graphAll">Compendium</button>
+            <button data-action="graph-all" data-ref="graphAll">All notes</button>
           </div>
           <span class="graph-hint" data-ref="graphHint"></span>
           <button class="ghost-btn" data-action="graph-close">Close</button>
@@ -631,7 +631,7 @@ function shellTemplate(): string {
           <div class="rail-list properties-list" data-ref="properties"></div>
         </section>
         <section>
-          <h3>Compendium</h3>
+          <h3>Helio</h3>
           <div class="stats" data-ref="stats"></div>
         </section>
       </div>
@@ -1643,7 +1643,7 @@ async function deleteCurrentNote(): Promise<void> {
 
   const confirmed = await askConfirm(
     `Delete “${title}”?`,
-    "The note moves to the compendium trash and can be restored with Undo. No other note is overwritten.",
+    "The note moves to the Helio trash and can be restored with Undo. No other note is overwritten.",
     "Delete",
   );
   if (!confirmed) return;
@@ -1962,7 +1962,7 @@ function renderBreadcrumbs(path: string | null): void {
     return;
   }
   const nodes: HTMLElement[] = [];
-  const root = h("button", "breadcrumb", "Compendium");
+  const root = h("button", "breadcrumb", "Helio");
   root.type = "button";
   root.addEventListener("click", () => {
     query = "";
@@ -2501,7 +2501,7 @@ async function openAttachment(rawPath: string): Promise<void> {
       h(
         "div",
         "rail-empty",
-        "This file type cannot be previewed yet. It is safe on disk in the compendium.",
+        "This file type cannot be previewed yet. It is safe on disk in the Helio folder.",
       ),
     );
   }
@@ -2603,7 +2603,7 @@ async function grantPlugin(id: string): Promise<void> {
     pluginsView = await api.grantPlugin(id);
     await refreshPluginStyles();
     if (shell && !shell.settings.hidden) renderSettings();
-    toast("Plugin granted for this compendium.");
+    toast("Plugin granted for this Helio folder.");
   } catch (error) {
     toast(`Could not grant: ${message(error)}`);
   }
@@ -2692,7 +2692,7 @@ function renderPluginCards(parent: HTMLElement): void {
       h(
         "p",
         "settings-section-hint",
-        "Plugins live in .helio/plugins and stay inert until their capabilities are granted for this compendium.",
+        "Plugins live in .helio/plugins and stay inert until their capabilities are granted for this Helio folder.",
       ),
     );
   }
@@ -3022,7 +3022,7 @@ function renderSettings(): void {
 
   const files = section("Files");
   const folderChoices: Array<[string, string]> = [
-    ["", "Compendium root"],
+    ["", "Helio root"],
     ["Inbox", "Inbox"],
   ];
   for (const folder of [...folders].sort((a, b) => a.localeCompare(b))) {
@@ -3114,7 +3114,7 @@ function renderSettings(): void {
       updateButton,
       isAndroid
         ? "Downloads are opened in your browser; Android asks you to confirm each install. Your notes stay in place."
-        : "Uses the signed release feed. The check sends no notes, file names or compendium information.",
+        : "Uses the signed release feed. The check sends no notes, file names or folder information.",
     );
     row(
       updates,
@@ -3150,7 +3150,7 @@ function renderSettings(): void {
     );
   }
 
-  const compendium = section("Compendium");
+  const compendium = section("Helio");
   const pathBlock = h("div", "settings-control settings-path-block");
   pathBlock.append(h("span", "settings-path", info.root));
   row(compendium, "Location", pathBlock);
@@ -3172,7 +3172,7 @@ function renderSettings(): void {
       h("span", "settings-hint", "Folder switching and sync are desktop-only for now."),
     );
   } else {
-    const openAnother = h("button", "settings-btn", "Open another compendium…");
+    const openAnother = h("button", "settings-btn", "Open another Helio folder…");
     openAnother.type = "button";
     openAnother.addEventListener("click", () => {
       closeSettings();
@@ -3369,13 +3369,13 @@ async function restoreCompendium(): Promise<void> {
     const destination = await openDialog({
       directory: true,
       multiple: false,
-      title: "Choose an empty folder for the restored compendium",
+      title: "Choose an empty folder for the restored Helio",
     });
     if (typeof destination !== "string" || !destination) return;
 
     const confirmed = await askConfirm(
       "Restore this backup?",
-      `Helio will verify every file, restore into ${destination}, and open the restored compendium. The destination must be empty.`,
+      `Helio will verify every file, restore into ${destination}, and open the restored Helio. The destination must be empty.`,
       "Restore",
     );
     if (!confirmed) return;
@@ -3392,7 +3392,7 @@ async function restoreCompendium(): Promise<void> {
 async function openGraph(whole: boolean): Promise<void> {
   if (!shell) return;
   if (!whole && !current) {
-    toast("Open a note first, or use the compendium graph.");
+    toast("Open a note first, or use the all-notes graph.");
     return;
   }
 
@@ -3589,7 +3589,7 @@ function openPalette(mode: PaletteMode, folder: string | null = null): void {
     mode === "new"
       ? noteFolder
         ? `New note in ${noteFolder}…`
-        : "New note at the compendium root…"
+        : "New note at the Helio root…"
       : mode === "folder"
         ? folder
           ? `New folder in ${folder}…`

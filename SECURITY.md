@@ -37,7 +37,7 @@ days. Credit is offered unless you prefer otherwise.
     imports. They see three host functions (`log`, `read_note`, `write_note`),
     each checked against the granted capabilities on every call. A fresh store
     per invocation is capped at 64 MiB of memory and 30 million fuel units.
-  - Grants are per compendium. A plugin update that adds a capability requires
+  - Grants are per Helio folder. A plugin update that adds a capability requires
     re-consent. Capability checks and denials are appended to
     `.helio/plugins/audit.log`.
   - Reads and writes are limited to watched notes inside the vault. `..`,
@@ -78,7 +78,7 @@ updates its GTK stack. `chrono` was removed from `helio-core` (replaced by
 
 - Builds are not signed or notarized yet. Build from source for now.
 - No third-party audit or fuzzing yet.
-- `.helio/` is trusted local state. Do not open a compendium from an untrusted
+- `.helio/` is trusted local state. Do not open a Helio folder from an untrusted
   source without reviewing `.helio/plugins` and `.helio/sync`.
 - The 64 MiB / 30M fuel limits are per WASM invocation, not a whole-app quota.
 
