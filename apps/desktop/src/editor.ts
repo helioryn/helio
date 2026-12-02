@@ -474,6 +474,14 @@ export class NoteEditor {
     this.view.focus();
   }
 
+  /** Moves the caret to a 1-based line and scrolls it into view. */
+  gotoLine(line: number): void {
+    const target = Math.min(Math.max(1, line), this.view.state.doc.lines);
+    const from = this.view.state.doc.line(target).from;
+    this.view.dispatch({ selection: { anchor: from }, scrollIntoView: true });
+    this.view.focus();
+  }
+
   /** Puts the caret at the end of the document, ready to keep writing. */
   focusEnd(): void {
     const end = this.view.state.doc.length;

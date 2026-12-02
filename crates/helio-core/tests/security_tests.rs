@@ -85,6 +85,44 @@ fn symlinked_index_directory_is_rejected() {
     assert!(!outside.path().join("index.sqlite").exists());
 }
 
+#[test]
+fn attachment_reads_are_confined_to_the_vault() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir_all(root.join("assets")).unwrap();
+    fs::write(root.join("assets/picture.png"), [1u8, 2, 3]).unwrap();
+    let vault = Vault::open(root).unwrap();
+    assert_eq!(
+        vault.read_asset("assets/picture.png").unwrap(),
+        vec![1, 2, 3]
+    );
+
+    for bad in [
+        "../outside.png",
+        "/etc/passwd",
+        ".helio/index.sqlite",
+        ".hidden/picture.png",
+        "assets/../note.md",
+        "",
+    ] {
+        assert!(vault.read_asset(bad).is_err(), "{bad} must be refused");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn attachment_reads_refuse_symlinks() {
+    use std::os::unix::fs::symlink;
+
+    let dir = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(outside.path().join("secret.png"), b"secret").unwrap();
+    symlink(outside.path().join("secret.png"), root.join("evil.png")).unwrap();
+    let vault = Vault::open(root).unwrap();
+    assert!(vault.read_asset("evil.png").is_err());
+}
+
 #[cfg(unix)]
 #[test]
 fn writes_cannot_escape_through_a_symlinked_directory() {

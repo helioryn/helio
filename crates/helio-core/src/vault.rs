@@ -615,6 +615,36 @@ impl Vault {
         Ok(to)
     }
 
+    /// Reads a non-note attachment for preview. The same confinement rules
+    /// apply: no traversal, hidden/internal paths or symlinks, and a size cap.
+    pub fn read_asset(&self, rel: &str) -> Result<Vec<u8>> {
+        const MAX_ASSET_BYTES: u64 = 32 * 1024 * 1024;
+        let rel = sanitize_rel(rel)?;
+        for part in rel.split('/') {
+            if part.is_empty()
+                || part == "."
+                || part == ".."
+                || part.starts_with('.')
+                || self.config.ignore_dirs.iter().any(|dir| dir == part)
+            {
+                return Err(Error::InvalidPath(rel));
+            }
+        }
+        let path = self.root.join(&rel);
+        let meta = std::fs::symlink_metadata(&path)?;
+        if meta.file_type().is_symlink() || !meta.is_file() || meta.len() > MAX_ASSET_BYTES {
+            return Err(Error::InvalidPath(rel));
+        }
+        let canonical_root = self.root.canonicalize()?;
+        let canonical = path
+            .canonicalize()
+            .map_err(|_| Error::InvalidPath(rel.clone()))?;
+        if !canonical.starts_with(&canonical_root) {
+            return Err(Error::InvalidPath(rel));
+        }
+        Ok(std::fs::read(&canonical)?)
+    }
+
     pub fn read(&self, rel: &str) -> Result<String> {
         self.read_file(&self.root.join(rel))
     }
