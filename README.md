@@ -132,6 +132,7 @@ docs/
   TECHNICAL_AUDIT.md       What exists, what is measured, what is missing.
   SYNC_SAFETY.md           Sync guarantees, known failures, required design.
   UPDATES.md               Platform update mechanisms and release pipeline.
+  LICENSING.md             Free/Pro boundary and offline licence generation.
   PRODUCT_VISION.md        Identity, audience, philosophy, differentiation.
   COMPETITIVE_ANALYSIS.md  Dated comparison with the major products.
   PRODUCT_ROADMAP.md       P0–P4, with dependencies and release blockers.

@@ -7,6 +7,7 @@ import {
   api,
   type Heading,
   type HistoryEntry,
+  type LicenseStatus,
   type Link,
   type NoteContent,
   type NoteMeta,
@@ -160,6 +161,7 @@ document.documentElement.dataset.os = osName;
 
 let prefs = loadPrefs();
 let systemAccent: string | null = null;
+let license: LicenseStatus | null = null;
 applyPrefs(prefs);
 window
   .matchMedia("(prefers-color-scheme: light)")
@@ -303,6 +305,7 @@ async function boot(): Promise<void> {
       applyPrefs(prefs, systemAccent);
     })
     .catch(() => {});
+  void refreshLicense();
   if (prefs.autoUpdate) {
     window.setTimeout(() => void checkForUpdates(false), 5000);
   }
@@ -1312,6 +1315,10 @@ function noteButton(
 
 async function saveCurrentSearch(): Promise<void> {
   if (!query.trim()) return;
+  if (!isPro()) {
+    void offerPro("Saved searches");
+    return;
+  }
   const name = await askText(
     "Save this search",
     "Give it a short name. Saved searches appear when the search box is empty.",
@@ -1499,6 +1506,70 @@ async function saveNow(): Promise<void> {
     setSaveState("Save failed");
     toast(`Could not save: ${message(error)}`);
   }
+}
+
+/* -------------------------------------------------------------- licensing */
+
+function isPro(): boolean {
+  return !!license && license.valid && license.edition === "pro";
+}
+
+async function refreshLicense(): Promise<void> {
+  try {
+    license = await api.licenseStatus();
+  } catch {
+    license = null;
+  }
+  if (shell) renderSettings();
+}
+
+function licenseLabel(): string {
+  if (!license) return "Helio Free";
+  if (license.valid && license.edition === "pro") return "Helio Pro";
+  return "Helio Free";
+}
+
+async function importLicense(): Promise<void> {
+  const token = await askText(
+    "Import a Helio Pro licence",
+    "Paste the licence token you received after purchase. It is verified offline and unlocks this copy of Helio.",
+    "Licence",
+    "",
+    "Activate",
+  );
+  if (token === null || !token.trim()) return;
+  try {
+    license = await api.activateLicense(token.trim());
+    if (shell) renderSettings();
+    toast("Helio Pro activated.");
+  } catch (error) {
+    toast(`Could not activate the licence: ${message(error)}`);
+  }
+}
+
+async function removeLicense(): Promise<void> {
+  const confirmed = await askConfirm(
+    "Remove this licence?",
+    "The app returns to Helio Free. Your notes and settings are untouched; you can import the licence again later.",
+    "Remove licence",
+  );
+  if (!confirmed) return;
+  try {
+    license = await api.deactivateLicense();
+    if (shell) renderSettings();
+    toast("Licence removed; Helio is back to the free edition.");
+  } catch (error) {
+    toast(`Could not remove the licence: ${message(error)}`);
+  }
+}
+
+async function offerPro(feature: string): Promise<void> {
+  const accepted = await askConfirm(
+    `${feature} is part of Helio Pro`,
+    "Helio Free keeps editing, files, search, graph and local plugins. Pro adds split preview, saved searches, unlinked mentions and the advanced workspace. Import a licence to unlock it.",
+    "Import licence",
+  );
+  if (accepted) await importLicense();
 }
 
 /* --------------------------------------------------------- quick capture */
@@ -1924,6 +1995,10 @@ function openSplit(path: string): void {
 
 function toggleSplit(): void {
   if (!shell) return;
+  if (!isPro()) {
+    void offerPro("Split preview");
+    return;
+  }
   if (shell.root.classList.contains("split")) {
     closeSplit();
   } else if (current) {
@@ -2347,6 +2422,16 @@ function renderBacklinks(list: NoteMeta[]): void {
 
 function renderUnlinked(list: NoteMeta[]): void {
   if (!shell) return;
+  if (!isPro()) {
+    const locked = h("div", "rail-empty", "Unlinked mentions are part of Helio Pro.");
+    const unlock = h("button", "ghost-btn", "Import licence");
+    unlock.type = "button";
+    unlock.style.marginTop = "8px";
+    unlock.addEventListener("click", () => void importLicense());
+    locked.append(unlock);
+    shell.unlinked.replaceChildren(locked);
+    return;
+  }
   if (list.length === 0) {
     shell.unlinked.replaceChildren(
       h("div", "rail-empty", "No unlinked mentions."),
@@ -3094,6 +3179,31 @@ function renderSettings(): void {
       sync.append(mergedList);
     }
   }
+
+  const licensing = section("Licence");
+  const licenseBox = h("div", "settings-control settings-path-block");
+  licenseBox.append(h("span", "settings-path", licenseLabel()));
+  if (license?.error) licenseBox.append(h("span", "settings-hint", license.error));
+  licensing.append(licenseBox);
+  const licenceActions = h("div", "settings-control");
+  const importButton = h("button", "settings-btn", "Import licence…");
+  importButton.type = "button";
+  importButton.addEventListener("click", () => void importLicense());
+  licenceActions.append(importButton);
+  if (isPro()) {
+    const remove = h("button", "settings-btn", "Remove");
+    remove.type = "button";
+    remove.addEventListener("click", () => void removeLicense());
+    licenceActions.append(remove);
+  }
+  row(
+    licensing,
+    isPro() ? "Helio Pro is active" : "Helio Free",
+    licenceActions,
+    isPro()
+      ? "Licence verified offline. Your notes and preferences are unchanged."
+      : "Pro unlocks split preview, saved searches and unlinked mentions. Import a licence you received after purchase.",
+  );
 
   const updates = section("Updates");
   if (isIOS) {

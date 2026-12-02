@@ -5,6 +5,7 @@
 //! Blocking work (opening an index, syncing, parsing, searching) is pushed onto
 //! the blocking pool so the webview never waits on the async runtime's threads.
 
+mod license;
 use helio_core::index::Outgoing;
 use helio_core::plugins::{self, PluginHost, PluginState};
 use helio_core::search::SearchQuery;
@@ -1215,6 +1216,21 @@ async fn sync_external(
 /// Best-effort OS accent color as `#rrggbb`. Returns `None` when the platform
 /// does not expose one; the shell then uses Helio's amber fallback.
 #[tauri::command]
+fn license_status(app: AppHandle) -> license::LicenseStatus {
+    license::current_status(&app)
+}
+
+#[tauri::command]
+fn activate_license(app: AppHandle, token: String) -> Result<license::LicenseStatus, String> {
+    license::activate(&app, &token)
+}
+
+#[tauri::command]
+fn deactivate_license(app: AppHandle) -> Result<license::LicenseStatus, String> {
+    license::deactivate(&app)
+}
+
+#[tauri::command]
 fn system_accent_color() -> Option<String> {
     system_accent()
 }
@@ -1358,6 +1374,9 @@ pub fn run() {
             sync_external,
             vault_stats,
             system_accent_color,
+            license_status,
+            activate_license,
+            deactivate_license,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Helio");
