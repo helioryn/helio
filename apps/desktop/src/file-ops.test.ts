@@ -164,10 +164,16 @@ vi.mock("@tauri-apps/api/window", () => ({
   getCurrentWindow: () => ({
     onCloseRequested: vi.fn(async () => () => {}),
     destroy: vi.fn(async () => {}),
+    show: vi.fn(async () => {}),
+    setFocus: vi.fn(async () => {}),
   }),
 }));
 
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: mocks.openDialog }));
+
+vi.mock("@tauri-apps/plugin-global-shortcut", () => ({
+  register: vi.fn(async () => {}),
+}));
 
 vi.mock("./editor", () => ({
   NoteEditor: class {
@@ -393,6 +399,63 @@ describe("file operations and recovery", () => {
     search.dispatchEvent(new Event("input"));
     await vi.waitFor(() =>
       expect(mocks.search).toHaveBeenCalledWith("quartzite", null, "Projects", 40),
+    );
+  });
+
+  it("opens and closes the read-only split preview", async () => {
+    await bootApp();
+    const split = document.querySelector<HTMLElement>('[data-ref="splitPane"]')!;
+    expect(split.hidden).toBe(true);
+    document
+      .querySelector<HTMLButtonElement>('[data-action="toggle-split"]')!
+      .click();
+    await vi.waitFor(() => expect(split.hidden).toBe(false));
+    expect(document.querySelector(".app")?.classList.contains("split")).toBe(true);
+    document
+      .querySelector<HTMLButtonElement>('[data-action="close-split"]')!
+      .click();
+    expect(split.hidden).toBe(true);
+    expect(document.querySelector(".app")?.classList.contains("split")).toBe(
+      false,
+    );
+  });
+
+  it("captures a note from the palette without leaving the shell", async () => {
+    await bootApp();
+    document.querySelector<HTMLButtonElement>('[data-action="settings"]')!.click();
+    document.querySelector<HTMLButtonElement>('[data-action="settings-close"]')!.click();
+
+    // Open the quick-capture action through the command surface.
+    const event = new KeyboardEvent("keydown", {
+      key: "k",
+      metaKey: true,
+      bubbles: true,
+    });
+    document.dispatchEvent(event);
+    const input = document.querySelector<HTMLInputElement>('[data-ref="paletteInput"]')!;
+    input.value = "Quick capture";
+    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
+
+    await vi.waitFor(() =>
+      expect(document.querySelector(".quick-capture")).not.toBeNull(),
+    );
+    document.querySelector<HTMLInputElement>(".quick-capture-title")!.value =
+      "Captured thought";
+    document.querySelector<HTMLTextAreaElement>(".quick-capture-body")!.value =
+      "A useful idea.";
+    document.querySelector<HTMLButtonElement>(".quick-capture .btn.primary")!.click();
+
+    await vi.waitFor(() =>
+      expect(mocks.createNote).toHaveBeenCalledWith("Captured thought", "Inbox"),
+    );
+    await vi.waitFor(() =>
+      expect(mocks.saveNote).toHaveBeenCalledWith(
+        "Captured thought.md",
+        "# Captured thought\n\nA useful idea.\n",
+      ),
     );
   });
 

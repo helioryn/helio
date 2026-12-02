@@ -191,6 +191,12 @@ impl SyncEngine {
             };
             let had_state = self.sync_path(&rel).is_file();
             let exists = self.vault.root().join(&rel).is_file();
+            // Do not resurrect a note this device deleted. Deletion propagation
+            // needs tombstones; recreating it from a peer snapshot is worse.
+            if had_state && !exists {
+                eprintln!("sync: {rel} was deleted locally; not recreating it from a peer");
+                continue;
+            }
             let local = if exists {
                 match self.vault.read_checked(&rel) {
                     Ok(text) => text,

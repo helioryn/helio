@@ -81,12 +81,13 @@ The desktop shell (`apps/desktop`) is a Tauri 2 window over the same core:
 - **Backups:** Settings → Backup writes a verified folder of notes,
   attachments, plugin grants and sync state, with a BLAKE3 manifest. Restore
   verifies every file and writes into a clean location only.
-- **Workspace:** resizable panes, focus mode (⌘⇧D), tabs, back/forward history,
-  breadcrumbs, pinned and recent notes, context menus, and a command palette for
-  built-in actions as well as plugin commands.
+- **Workspace:** resizable panes, split preview, focus mode (⌘⇧D), tabs,
+  back/forward history, breadcrumbs, pinned and recent notes, context menus, a
+  global quick-capture shortcut, and a command palette for built-in actions as
+  well as plugin commands.
 - **Appearance:** system/light/dark, OS highlight color with an amber fallback,
-  accent choices, comfortable/compact density, reduced-motion and high-contrast
-  handling, and an Obsidian appearance importer.
+  accent choices, comfortable/compact density, a native macOS overlay titlebar,
+  reduced-motion and high-contrast handling, and an Obsidian appearance importer.
 - **Retrieval:** scoped search (`folder:Projects`, `tag:rust`), search history,
   saved searches, unlinked mentions, outline, frontmatter properties, version
   history, and attachment previews for images, PDFs, audio and video.
