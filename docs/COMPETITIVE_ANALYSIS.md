@@ -72,7 +72,7 @@ AFFiNE: [pricing](https://affine.pro/pricing?type=cloud).
    verifiable and hard to copy in JavaScript.
 2. **Plugin capability security.** Obsidian cannot retrofit a permission model
    without breaking its ecosystem. Helio starts with one: declarative plugins,
-   WASM isolation, per-compendium grants, re-consent, audit log. The developer
+   WASM isolation, per-Helio grants, re-consent, audit log. The developer
    experience is not yet good enough to exploit this — that is a solvable gap.
 3. **Migration without loss.** Opening an Obsidian vault unchanged already works.
    Importing settings, attachments, and Notion/Evernote exports would lower the

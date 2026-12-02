@@ -41,7 +41,7 @@ Full numbers, methodology and caveats: [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md
 
 Built so far:
 
-- **Compendium scan** — parallel discovery, hidden/tooling directories skipped,
+- **Helio scan** — parallel discovery, hidden/tooling directories skipped,
   oversized files capped, note paths normalised to forward slashes.
 - **Markdown parse** — one pass over `pulldown-cmark`: frontmatter, headings,
   wiki links and embeds, Markdown links, tags, block boundaries, block ids,
@@ -61,7 +61,7 @@ Built so far:
 The desktop shell (`apps/desktop`) is a Tauri 2 window over the same core:
 
 - Three panes: a collapsible folder tree with per-folder note counts, the
-  editor, and a rail with backlinks, outgoing links and live compendium stats.
+  editor, and a rail with backlinks, outgoing links and live Helio folder stats.
   Folders are created from the footer or with **＋** on a folder row, which also
   creates a note inside it.
 - Full-text search in the sidebar with highlighted snippets, plus ⌘K quick open,
@@ -73,7 +73,7 @@ The desktop shell (`apps/desktop`) is a Tauri 2 window over the same core:
   and an immediate one-note reindex; ⌥-click puts the caret inside a link.
 - External edits (iCloud, git, another editor) arrive through the watcher and
   reconcile in place, without a full rescan.
-- First run offers a generated sample compendium; any Markdown folder —
+- First run offers a generated sample Helio folder; any Markdown folder —
   including an existing Obsidian vault — works.
 - **File operations:** rename or move a note by editing its path, and delete it
   to a recoverable trash with confirmation and Undo. A collision is refused; a
@@ -99,7 +99,7 @@ The desktop shell (`apps/desktop`) is a Tauri 2 window over the same core:
   back to disk; there are no conflict copies. No relay or E2EE yet.
 - **Plugins, two tiers**: declarative (commands, templates, CSS) and WASM
   (a sandboxed module with no WASI, a 64 MiB memory ceiling and a fuel budget).
-  A plugin is inert until its capabilities are granted for the compendium;
+  A plugin is inert until its capabilities are granted for the Helio folder;
   adding a capability forces re-consent; every read and write is checked
   against the granted capabilities and lands in an audit log. Install the
   example from Settings → Plugins, then run its command from quick open.
@@ -160,18 +160,18 @@ npm install
 npm run tauri dev
 ```
 
-First launch offers two ways in: **Create a sample compendium** (writes a linked
-set of notes to `~/Documents/Helio`) or **Choose a compendium**, which accepts
-any folder of Markdown — including an Obsidian vault. The last compendium
+First launch offers two ways in: **Create a sample Helio folder** (writes a linked
+set of notes to `~/Documents/Helio`) or **Choose a Helio folder**, which accepts
+any folder of Markdown — including an Obsidian vault. The last Helio folder
 reopens on launch.
 
 **Android preview:** the same app builds for Android as a development preview
 (same webview UI and Rust core). Folder picking and the sync folder are
-desktop-only for now; the sample compendium is the mobile starting point. See
+desktop-only for now; the sample Helio folder is the mobile starting point. See
 [`docs/ANDROID.md`](docs/ANDROID.md). The long-term mobile plan remains a native
 Kotlin/Compose shell over the shared core.
 
-**Terminology:** Helio calls a folder of notes a **compendium**. Obsidian calls
+**Terminology:** Helio calls a folder of notes a **Helio folder**. Obsidian calls
 the same thing a vault; the benchmark fixtures still use "vault" as a neutral
 word for a directory of notes. Internally the core type is still `Vault` — that
 rename is a separate, mechanical pass.
@@ -193,7 +193,7 @@ written for the SwiftUI prototype. The locked decision is one Tauri app with a
 TypeScript UI on all three desktops, so the editor is CodeMirror 6 everywhere.
 The document model stays in the core; only the text widget is a web component.
 
-`inspect` builds `.helio/index.sqlite` for any compendium and prints what it found.
+`inspect` builds `.helio/index.sqlite` for any Helio folder and prints what it found.
 Pass a query as a second argument to search:
 
 ```sh
@@ -313,7 +313,7 @@ and 30 million fuel units, so an infinite loop traps instead of hanging the
 app. Writes go through a separate SQLite connection and are reconciled into the
 session immediately after the call.
 
-The model matters more than the tier: grants are per compendium and stored in
+The model matters more than the tier: grants are per Helio folder and stored in
 `.helio/plugins/grants.json`; a plugin whose manifest adds a capability becomes
 "needs permission" and cannot run until granted again. Reads, writes and
 denials are appended to `.helio/plugins/audit.log`. The JS tier will use the
@@ -323,7 +323,7 @@ same grants and audit path.
 
 No account, no telemetry, no analytics, no background network traffic. Sync
 writes only to a folder you choose; plugins are inert until you grant
-capabilities for a compendium, and their checks and denials are audited. The
+capabilities for a Helio folder, and their checks and denials are audited. The
 full policy is [`PRIVACY.md`](PRIVACY.md); report vulnerabilities privately per
 [`SECURITY.md`](SECURITY.md).
 

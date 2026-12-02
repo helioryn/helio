@@ -12,7 +12,7 @@ it.
 
 ## What works in the preview
 
-- The sample compendium, created in app-specific external storage
+- The sample Helio folder, created in app-specific external storage
   (`Android/data/com.helio.app/files/Documents/Helio`; Android may hide that
   folder from file managers).
 - Editing, live preview, search, the folder drawer, quick open, backlinks, the
@@ -23,7 +23,7 @@ it.
 
 - **Choosing an existing vault folder.** Android's Storage Access Framework
   returns content URIs, not filesystem paths; the core cannot open them yet. The
-  mobile welcome offers only the sample compendium.
+  mobile welcome offers only the sample Helio folder.
 - **The sync folder.** It is a desktop feature until a mobile transport exists.
 - **Close-request handling and desktop menus.** The OS owns the app lifecycle.
 - The sample lives in app-specific storage, not your Documents folder. Deleting

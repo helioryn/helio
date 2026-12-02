@@ -68,7 +68,7 @@ stored outside the repository and in repository secrets.
 - The download URL is opened with the system browser. Android asks the user to
   confirm installing an unknown app; Helio cannot silently replace its own APK,
   and should not try to.
-- The user's compendium is untouched by an APK update.
+- The user's Helio folder is untouched by an APK update.
 - Play-distributed builds must use Play updates; self-updating a Play build is
   against policy.
 

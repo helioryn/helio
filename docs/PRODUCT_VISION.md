@@ -40,7 +40,7 @@ them. Serving those users would compromise the focus.
 2. **Local is the default, not the fallback.** Reading, writing, searching,
    linking, graphing, and plugins work with the network off. Cloud services are
    additive and optional.
-3. **Speed is a feature, not a benchmark.** Opening a large compendium, searching,
+3. **Speed is a feature, not a benchmark.** Opening a large Helio folder, searching,
    and switching notes should feel instantaneous. Performance regressions are
    product regressions and are gated in CI.
 4. **Trust is earned by constraint.** Plugins declare capabilities; the app
@@ -57,7 +57,7 @@ them. Serving those users would compromise the focus.
 | Wedge | Why it matters | What Helio does |
 |---|---|---|
 | **Performance at scale** | Large vaults make competitors slow or crash | Rust core, incremental resumable index, measured 50k-note gate |
-| **Plugin safety** | Community plugins currently run with full app access | Declarative + WASM plugins, per-compendium capabilities, audit log |
+| **Plugin safety** | Community plugins currently run with full app access | Declarative + WASM plugins, per-Helio capabilities, audit log |
 | **File fidelity** | Users fear lock-in and lost formatting | Plain Markdown, frontmatter, wiki links, atomic writes |
 | **Honest sync** | Sync is where notes are lost | CRDT merge, explicit refusals, no silent overwrite (still alpha) |
 | **Local-first AI** | Users want "ask my notes" without uploading their journal | Planned: local embeddings and source-linked answers |

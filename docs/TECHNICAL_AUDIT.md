@@ -43,7 +43,7 @@ the recorded long-term plan is native Swift/Kotlin shells over the same core.
 
 ### Core
 
-- **Compendium scan** — parallel stat/read, hidden and tooling directories
+- **Helio scan** — parallel stat/read, hidden and tooling directories
   skipped, 64 MiB per-file cap, deterministic sorted output, rename detection by
   content hash.
 - **Markdown parse** — one pass over `pulldown-cmark`: YAML frontmatter, ATX/setext
@@ -57,7 +57,7 @@ the recorded long-term plan is native Swift/Kotlin shells over the same core.
   prefix support, safe FTS query construction. No boolean operator UI, scoping,
   history, or saved searches yet.
 - **Link graph** — resolved links, ghost nodes for missing targets, backlinks,
-  outgoing links, local and whole-compendium graph views.
+  outgoing links, local and whole-Helio graph views.
 - **Watcher** — debounced external-change batches (iCloud, git, another editor),
   with `.helio/` writes filtered out. Watch failures are reported, not fatal.
 - **Save path** — atomic temp-file + rename write outside the watched tree, then
@@ -69,24 +69,24 @@ the recorded long-term plan is native Swift/Kotlin shells over the same core.
 ### Desktop shell
 
 - Three panes: folder tree with counts, editor, and a rail with backlinks,
-  outgoing links, and live compendium stats.
+  outgoing links, and live Helio folder stats.
 - CodeMirror 6 with in-place live preview (syntax hidden outside the cursor line),
   a raw-preview toggle, wiki-link following/creation, and autosave.
 - Search with highlighted snippets; quick open; keyboard shortcuts for search,
   new note, new folder, settings.
 - Settings: theme, font, size, measure, autosave delay, spellcheck, line numbers,
   default folder, restore-last-note, index rebuild with progress, About.
-- Graph panel: local and whole-compendium views.
+- Graph panel: local and whole-Helio views.
 - Sync alpha: per-note Loro CRDT, state-vector merge, shared-folder transport,
   save-before-sync, and explicit refusals instead of silent overwrites.
 - Plugins: declarative commands/templates/CSS and a WASM tier (no WASI, 64 MiB
-  memory ceiling, fuel budget) with per-compendium capability grants,
+  memory ceiling, fuel budget) with per-Helio capability grants,
   re-consent on new capabilities, and an audit log.
 
 ### Android
 
 - Generated Tauri Android project; arm64 debug and signed release APKs build.
-- Same webview UI with a drawer for narrow screens; sample compendium creation,
+- Same webview UI with a drawer for narrow screens; sample Helio folder creation,
   editing, autosave, and restart verified on an arm64 Android 16 emulator.
 - Release APK ~38 MB, start ~390 ms on the emulator. No Play Store listing, no
   SAF folder import, no sync-folder picker, and a local preview signing key.
