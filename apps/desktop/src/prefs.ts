@@ -4,6 +4,8 @@
 
 export type Theme = "system" | "light" | "dark";
 export type FontChoice = "serif" | "sans" | "mono";
+export type AccentChoice = "system" | "amber" | "blue" | "green" | "rose";
+export type Density = "comfortable" | "compact";
 
 export interface Prefs {
   theme: Theme;
@@ -21,6 +23,10 @@ export interface Prefs {
   restoreLast: boolean;
   /** Check the signed release feed after launch. */
   autoUpdate: boolean;
+  /** Accent color; "system" follows the OS with an amber fallback. */
+  accent: AccentChoice;
+  /** Row and control density. */
+  density: Density;
 }
 
 export const DEFAULT_PREFS: Prefs = {
@@ -35,6 +41,8 @@ export const DEFAULT_PREFS: Prefs = {
   syncFolder: "",
   restoreLast: true,
   autoUpdate: true,
+  accent: "system",
+  density: "comfortable",
 };
 
 const KEY = "helio:prefs";
@@ -85,6 +93,11 @@ export function loadPrefs(): Prefs {
         typeof value.autoUpdate === "boolean"
           ? value.autoUpdate
           : DEFAULT_PREFS.autoUpdate,
+      accent: isAccent(value.accent) ? value.accent : DEFAULT_PREFS.accent,
+      density:
+        value.density === "compact" || value.density === "comfortable"
+          ? value.density
+          : DEFAULT_PREFS.density,
     };
   } catch {
     return { ...DEFAULT_PREFS };
@@ -96,11 +109,58 @@ export function savePrefs(prefs: Prefs): void {
 }
 
 /** Applies everything that is expressed in CSS variables. */
-export function applyPrefs(prefs: Prefs): void {
+const ACCENTS: Record<Exclude<AccentChoice, "system">, { light: string; dark: string }> = {
+  amber: { light: "#a5611a", dark: "#e2a659" },
+  blue: { light: "#2f6b9a", dark: "#8ab4f8" },
+  green: { light: "#3f7a34", dark: "#8fbf7f" },
+  rose: { light: "#a43a5a", dark: "#e6a3b1" },
+};
+
+function isAccent(value: unknown): value is AccentChoice {
+  return (
+    value === "system" ||
+    value === "amber" ||
+    value === "blue" ||
+    value === "green" ||
+    value === "rose"
+  );
+}
+
+function rgba(hex: string, alpha: number): string {
+  const clean = hex.replace("#", "");
+  const full = clean.length === 3
+    ? clean.split("").map((c) => c + c).join("")
+    : clean.padEnd(6, "0");
+  const r = Number.parseInt(full.slice(0, 2), 16);
+  const g = Number.parseInt(full.slice(2, 4), 16);
+  const b = Number.parseInt(full.slice(4, 6), 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+function onColor(hex: string): string {
+  const clean = hex.replace("#", "").padEnd(6, "0");
+  const r = Number.parseInt(clean.slice(0, 2), 16) / 255;
+  const g = Number.parseInt(clean.slice(2, 4), 16) / 255;
+  const b = Number.parseInt(clean.slice(4, 6), 16) / 255;
+  const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  return luminance > 0.55 ? "#1a1409" : "#fffdf9";
+}
+
+export function applyPrefs(prefs: Prefs, systemAccent?: string | null): void {
   const root = document.documentElement;
   const systemLight = window.matchMedia("(prefers-color-scheme: light)").matches;
-  root.dataset.theme =
-    prefs.theme === "system" ? (systemLight ? "light" : "dark") : prefs.theme;
+  const resolved = prefs.theme === "system" ? (systemLight ? "light" : "dark") : prefs.theme;
+  root.dataset.theme = resolved;
+  root.dataset.density = prefs.density;
+  const accent =
+    prefs.accent === "system"
+      ? systemAccent || (resolved === "light" ? "#a5611a" : "#e2a659")
+      : ACCENTS[prefs.accent][resolved];
+  root.style.setProperty("--accent", accent);
+  root.style.setProperty("--accent-soft", rgba(accent, 0.14));
+  root.style.setProperty("--selection", rgba(accent, 0.24));
+  root.style.setProperty("--focus-ring", accent);
+  root.style.setProperty("--on-accent", onColor(accent));
   root.style.setProperty("--font-text", FONTS[prefs.font]);
   root.style.setProperty("--editor-size", `${prefs.fontSize}px`);
   root.style.setProperty("--editor-width", `${prefs.lineWidth}px`);

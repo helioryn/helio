@@ -4,6 +4,8 @@ import type { UnlistenFn } from "@tauri-apps/api/event";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import {
   api,
+  type Heading,
+  type HistoryEntry,
   type Link,
   type NoteContent,
   type NoteMeta,
@@ -101,6 +103,7 @@ interface Shell {
   editorHost: HTMLElement;
   emptyState: HTMLElement;
   backlinks: HTMLElement;
+  unlinked: HTMLElement;
   outgoing: HTMLElement;
   stats: HTMLElement;
   palette: HTMLElement;
@@ -109,6 +112,23 @@ interface Shell {
   progress: HTMLElement;
   progressFill: HTMLElement;
   progressLabel: HTMLElement;
+  back: HTMLButtonElement;
+  forward: HTMLButtonElement;
+  breadcrumbs: HTMLElement;
+  focusToggle: HTMLButtonElement;
+  pinNote: HTMLButtonElement;
+  tabBar: HTMLElement;
+  pinned: HTMLElement;
+  recent: HTMLElement;
+  railLinks: HTMLButtonElement;
+  railOutline: HTMLButtonElement;
+  railInfo: HTMLButtonElement;
+  railLinksPanel: HTMLElement;
+  railOutlinePanel: HTMLElement;
+  railInfoPanel: HTMLElement;
+  outline: HTMLElement;
+  properties: HTMLElement;
+  history: HTMLElement;
   confirm: HTMLElement;
   confirmTitle: HTMLElement;
   confirmBody: HTMLElement;
@@ -127,13 +147,20 @@ const isMobilePreview = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 const isAndroid = /Android/i.test(navigator.userAgent);
 const isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent);
 const isTouchDevice = window.matchMedia("(pointer: coarse)").matches;
+const osName = /Mac/i.test(navigator.platform)
+  ? "mac"
+  : /Win/i.test(navigator.platform)
+    ? "windows"
+    : "linux";
+document.documentElement.dataset.os = osName;
 
 let prefs = loadPrefs();
+let systemAccent: string | null = null;
 applyPrefs(prefs);
 window
   .matchMedia("(prefers-color-scheme: light)")
   .addEventListener("change", () => {
-    if (prefs.theme === "system") applyPrefs(prefs);
+    if (prefs.theme === "system") applyPrefs(prefs, systemAccent);
   });
 
 let info: VaultInfo | null = null;
@@ -152,6 +179,20 @@ let treeDirty = true;
 let cachedTree: TreeFolder | null = null;
 let current: NoteContent | null = null;
 let openSequence = 0;
+let navHistory: string[] = [];
+let navIndex = -1;
+let focusMode = localStorage.getItem("helio:focus-mode") === "1";
+let railTab: "links" | "outline" | "info" = "links";
+interface NoteTab {
+  path: string;
+  title: string;
+}
+let tabs: NoteTab[] = [];
+let activeTab = -1;
+let pinnedPaths: string[] = [];
+let recentPaths: string[] = [];
+let searchHistory: string[] = [];
+let savedSearches: Array<{ name: string; query: string }> = [];
 let lineEnding = "\n";
 let readOnly = false;
 /// Live preview hides Markdown syntax outside the cursor line.
@@ -178,9 +219,15 @@ interface PaletteCommand {
   id: string;
   title: string;
 }
+interface PaletteAction {
+  title: string;
+  hint: string;
+  run: () => void | Promise<void>;
+}
 type PaletteRow =
   | { kind: "note"; meta: NoteMeta }
-  | { kind: "command"; command: PaletteCommand };
+  | { kind: "command"; command: PaletteCommand }
+  | { kind: "action"; action: PaletteAction };
 
 let paletteMode: PaletteMode = "open";
 let paletteRows: PaletteRow[] = [];
@@ -232,6 +279,14 @@ async function boot(): Promise<void> {
   }
 
   bindGlobalKeys();
+  void api
+    .systemAccent()
+    .then((value) => {
+      if (!value) return;
+      systemAccent = value;
+      applyPrefs(prefs, systemAccent);
+    })
+    .catch(() => {});
   if (prefs.autoUpdate) {
     window.setTimeout(() => void checkForUpdates(false), 5000);
   }
@@ -339,6 +394,9 @@ async function enterVault(next: VaultInfo): Promise<void> {
   info = next;
   pluginsView = null;
   lastSyncReport = null;
+  tabs = [];
+  activeTab = -1;
+  loadWorkspaceState();
   notes = [...next.notes];
   byPath = new Map(notes.map((n) => [n.path, n]));
   rebuildIndexes();
@@ -351,6 +409,9 @@ async function enterVault(next: VaultInfo): Promise<void> {
   query = "";
 
   renderShell();
+  applyFocusMode();
+  updateNavButtons();
+  renderBreadcrumbs(null);
 
   if (!unlistenVault) {
     unlistenVault = await api.onVaultChanged(onVaultChanged);
@@ -395,6 +456,8 @@ function shellTemplate(): string {
         <kbd>⌘⇧F</kbd>
       </div>
       <div class="scroll">
+        <div class="quick-section" data-ref="pinned"></div>
+        <div class="quick-section" data-ref="recent"></div>
         <div class="results" data-ref="results"></div>
         <div class="note-list" data-ref="list"></div>
       </div>
@@ -408,7 +471,29 @@ function shellTemplate(): string {
       </div>
     </aside>
 
+    <div
+      class="pane-resizer"
+      data-resizer="sidebar"
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="Resize sidebar"
+      tabindex="0"
+      title="Drag to resize; double-click to reset"
+    ></div>
+
     <main class="editor-pane">
+      <div class="workspace-bar">
+        <div class="history-buttons">
+          <button class="icon-btn" data-action="history-back" data-ref="back" title="Back" aria-label="Back" disabled>←</button>
+          <button class="icon-btn" data-action="history-forward" data-ref="forward" title="Forward" aria-label="Forward" disabled>→</button>
+        </div>
+        <nav class="breadcrumbs" data-ref="breadcrumbs" aria-label="Note location"></nav>
+        <div class="workspace-actions">
+          <button class="ghost-btn" data-action="pin-note" data-ref="pinNote" title="Pin this note" disabled>Pin</button>
+          <button class="ghost-btn" data-action="toggle-focus" data-ref="focusToggle" title="Focus mode (⌘⇧D)">Focus</button>
+        </div>
+      </div>
+      <div class="tab-bar" data-ref="tabBar"></div>
       <header class="note-head">
         <button class="ghost-btn mobile-only" data-action="toggle-menu" aria-label="Show notes">☰</button>
         <div class="note-titles">
@@ -472,19 +557,56 @@ function shellTemplate(): string {
       </div>
     </main>
 
+    <div
+      class="pane-resizer"
+      data-resizer="rail"
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="Resize context rail"
+      tabindex="0"
+      title="Drag to resize; double-click to reset"
+    ></div>
+
     <aside class="rail">
-      <section>
-        <h3>Backlinks</h3>
-        <div class="rail-list" data-ref="backlinks"></div>
-      </section>
-      <section>
-        <h3>Links</h3>
-        <div class="rail-list" data-ref="outgoing"></div>
-      </section>
-      <section>
-        <h3>Compendium</h3>
-        <div class="stats" data-ref="stats"></div>
-      </section>
+      <div class="rail-tabs" role="tablist" aria-label="Note context">
+        <button class="active" data-action="rail-links" data-ref="railLinks" role="tab" aria-selected="true">Links</button>
+        <button data-action="rail-outline" data-ref="railOutline" role="tab" aria-selected="false">Outline</button>
+        <button data-action="rail-info" data-ref="railInfo" role="tab" aria-selected="false">Info</button>
+      </div>
+      <div class="rail-panel" data-ref="railLinksPanel">
+        <section>
+          <h3>Backlinks</h3>
+          <div class="rail-list" data-ref="backlinks"></div>
+        </section>
+        <section>
+          <h3>Unlinked mentions</h3>
+          <div class="rail-list" data-ref="unlinked"></div>
+        </section>
+        <section>
+          <h3>Links</h3>
+          <div class="rail-list" data-ref="outgoing"></div>
+        </section>
+      </div>
+      <div class="rail-panel" data-ref="railOutlinePanel" hidden>
+        <section>
+          <h3>Outline</h3>
+          <div class="rail-list outline-list" data-ref="outline"></div>
+        </section>
+      </div>
+      <div class="rail-panel" data-ref="railInfoPanel" hidden>
+        <section>
+          <h3>History</h3>
+          <div class="rail-list history-list" data-ref="history"></div>
+        </section>
+        <section>
+          <h3>Properties</h3>
+          <div class="rail-list properties-list" data-ref="properties"></div>
+        </section>
+        <section>
+          <h3>Compendium</h3>
+          <div class="stats" data-ref="stats"></div>
+        </section>
+      </div>
     </aside>
 
     <div class="palette" data-ref="palette" hidden>
@@ -557,6 +679,7 @@ function renderShell(): void {
     editorHost: ref(root, "editorHost"),
     emptyState: ref(root, "emptyState"),
     backlinks: ref(root, "backlinks"),
+    unlinked: ref(root, "unlinked"),
     outgoing: ref(root, "outgoing"),
     stats: ref(root, "stats"),
     palette: ref(root, "palette"),
@@ -565,6 +688,23 @@ function renderShell(): void {
     progress: ref(root, "progress"),
     progressFill: ref(root, "progressFill"),
     progressLabel: ref(root, "progressLabel"),
+    back: ref(root, "back"),
+    forward: ref(root, "forward"),
+    breadcrumbs: ref(root, "breadcrumbs"),
+    focusToggle: ref(root, "focusToggle"),
+    pinNote: ref(root, "pinNote"),
+    tabBar: ref(root, "tabBar"),
+    pinned: ref(root, "pinned"),
+    recent: ref(root, "recent"),
+    railLinks: ref(root, "railLinks"),
+    railOutline: ref(root, "railOutline"),
+    railInfo: ref(root, "railInfo"),
+    railLinksPanel: ref(root, "railLinksPanel"),
+    railOutlinePanel: ref(root, "railOutlinePanel"),
+    railInfoPanel: ref(root, "railInfoPanel"),
+    outline: ref(root, "outline"),
+    properties: ref(root, "properties"),
+    history: ref(root, "history"),
     confirm: ref(root, "confirm"),
     confirmTitle: ref(root, "confirmTitle"),
     confirmBody: ref(root, "confirmBody"),
@@ -584,12 +724,21 @@ function renderShell(): void {
     spellcheck: prefs.spellcheck,
   });
   shell.emptyState.hidden = true;
+  setupResizers();
+  applyFocusMode();
+  updateNavButtons();
+  updatePinButton();
+  renderTabs();
+  showRailTab(railTab);
 
   shell.search.addEventListener("input", () => {
     query = shell!.search.value;
     renderList();
     scheduleSearch();
   });
+  window.addEventListener("blur", closeContextMenu);
+  window.addEventListener("resize", closeContextMenu);
+
   shell.search.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
       shell!.search.value = "";
@@ -651,6 +800,27 @@ function renderShell(): void {
       case "rename-note":
         void renameCurrentNote();
         break;
+      case "history-back":
+        void goHistory(-1);
+        break;
+      case "history-forward":
+        void goHistory(1);
+        break;
+      case "toggle-focus":
+        toggleFocusMode();
+        break;
+      case "pin-note":
+        togglePin();
+        break;
+      case "rail-links":
+        showRailTab("links");
+        break;
+      case "rail-outline":
+        showRailTab("outline");
+        break;
+      case "rail-info":
+        showRailTab("info");
+        break;
       case "confirm-cancel":
         closeConfirm(false);
         break;
@@ -678,17 +848,105 @@ function renderShell(): void {
 
 /* --------------------------------------------------------------- sidebar */
 
+interface ParsedSearch {
+  text: string;
+  tag: string | null;
+  folder: string | null;
+}
+
+function parseSearch(raw: string): ParsedSearch {
+  const tokens = raw.match(/"[^"]*"|\S+/g) ?? [];
+  const text: string[] = [];
+  let tag: string | null = null;
+  let folder: string | null = null;
+  for (const token of tokens) {
+    const lower = token.toLowerCase();
+    if (token.startsWith("#") && token.length > 1) {
+      tag = token.slice(1);
+    } else if (lower.startsWith("tag:")) {
+      tag = token.slice(4).replace(/^#/, "");
+    } else if (lower.startsWith("folder:") || lower.startsWith("path:")) {
+      folder = token.slice(token.indexOf(":") + 1).replace(/^\/+|\/+$/g, "");
+    } else {
+      text.push(token);
+    }
+  }
+  return {
+    text: text.join(" "),
+    tag: tag || null,
+    folder: folder || null,
+  };
+}
+
+function rememberSearch(raw: string): void {
+  const value = raw.trim();
+  if (value.length < 2) return;
+  searchHistory = [value, ...searchHistory.filter((item) => item !== value)].slice(0, 8);
+  writePathList(listKey("search-history"), searchHistory);
+}
+
+function applySearch(raw: string): void {
+  if (!shell) return;
+  shell.search.value = raw;
+  query = raw;
+  renderList();
+  scheduleSearch();
+}
+
+function renderSearchHints(): void {
+  if (!shell) return;
+  if (query.trim().length > 0) return;
+  const nodes: HTMLElement[] = [];
+  const section = (title: string) => {
+    const label = h("div", "section-label", title);
+    nodes.push(label);
+  };
+  if (searchHistory.length > 0) {
+    section("Recent searches");
+    for (const raw of searchHistory.slice(0, 6)) {
+      const row = h("button", "hit search-hint");
+      row.type = "button";
+      row.append(h("span", "hit-title", raw));
+      row.addEventListener("click", () => applySearch(raw));
+      nodes.push(row);
+    }
+  }
+  if (savedSearches.length > 0) {
+    section("Saved searches");
+    for (const saved of savedSearches.slice(0, 8)) {
+      const row = h("button", "hit search-hint");
+      row.type = "button";
+      row.append(h("span", "hit-title", saved.name));
+      row.append(h("span", "hit-snippet", saved.query));
+      row.addEventListener("click", () => applySearch(saved.query));
+      nodes.push(row);
+    }
+  }
+  if (nodes.length === 0) {
+    nodes.push(
+      h(
+        "div",
+        "rail-empty",
+        "Search all notes. Try folder:Projects, tag:rust, or a phrase in quotes.",
+      ),
+    );
+  }
+  shell.results.replaceChildren(...nodes);
+}
+
 function scheduleSearch(): void {
   window.clearTimeout(searchTimer);
-  if (query.trim().length < 2) {
+  const parsed = parseSearch(query);
+  if (parsed.text.trim().length < 2) {
     hits = [];
-    renderHits();
+    if (query.trim().length === 0) renderSearchHints();
+    else renderHits();
     return;
   }
   searchTimer = window.setTimeout(() => {
     void (async () => {
       try {
-        hits = await api.search(query.trim(), null, 40);
+        hits = await api.search(parsed.text.trim(), parsed.tag, parsed.folder, 40);
       } catch {
         hits = [];
       }
@@ -755,15 +1013,19 @@ function expandAncestors(filePath: string): void {
 
 function renderList(): void {
   if (!shell) return;
-  const needle = query.trim().toLowerCase();
+  renderQuickSections();
+  const parsed = parseSearch(query);
+  const needle = parsed.text.trim().toLowerCase();
+  const folder = parsed.folder?.toLowerCase() ?? null;
 
   // Filtering shows a flat result list; the tree is for browsing.
-  if (needle) {
-    const filtered = notes.filter(
-      (n) =>
-        n.title.toLowerCase().includes(needle) ||
-        n.path.toLowerCase().includes(needle),
-    );
+  if (query.trim()) {
+    const filtered = notes.filter((n) => {
+      const path = n.path.toLowerCase();
+      if (folder && !path.startsWith(`${folder}/`)) return false;
+      if (!needle) return true;
+      return n.title.toLowerCase().includes(needle) || path.includes(needle);
+    });
     shell.list.replaceChildren(
       ...filtered.slice(0, 300).map((n) => noteButton(n, 0, true)),
     );
@@ -846,6 +1108,7 @@ function renderTree(node: TreeFolder, depth: number, out: HTMLElement[]): void {
 
 function folderRow(node: TreeFolder, depth: number): HTMLElement {
   const row = h("div", "folder-row");
+  row.dataset.folder = node.path;
   row.style.paddingLeft = `${depth * 12}px`;
 
   const main = h("button", "folder-main");
@@ -869,6 +1132,10 @@ function folderRow(node: TreeFolder, depth: number): HTMLElement {
   });
 
   row.append(main, add);
+  row.addEventListener("contextmenu", (event) => {
+    event.preventDefault();
+    folderMenu(node, event.clientX, event.clientY);
+  });
   return row;
 }
 
@@ -877,6 +1144,106 @@ function toggleFolder(path: string): void {
   else expanded.add(path);
   saveExpanded();
   renderList();
+}
+
+let contextMenu: HTMLElement | null = null;
+let contextDismiss: ((event: Event) => void) | null = null;
+
+function closeContextMenu(): void {
+  contextMenu?.remove();
+  contextMenu = null;
+  if (contextDismiss) {
+    window.removeEventListener("pointerdown", contextDismiss);
+    contextDismiss = null;
+  }
+}
+
+function showContextMenu(items: Array<{ label: string; run: () => void }>, x: number, y: number): void {
+  closeContextMenu();
+  const menu = h("div", "context-menu");
+  menu.setAttribute("role", "menu");
+  for (const item of items) {
+    const button = h("button", "context-item", item.label);
+    button.type = "button";
+    button.addEventListener("click", () => {
+      closeContextMenu();
+      item.run();
+    });
+    menu.append(button);
+  }
+  document.body.append(menu);
+  const rect = menu.getBoundingClientRect();
+  menu.style.left = `${Math.min(x, window.innerWidth - rect.width - 8)}px`;
+  menu.style.top = `${Math.min(y, window.innerHeight - rect.height - 8)}px`;
+  contextMenu = menu;
+  window.setTimeout(() => {
+    const dismiss = (event: Event) => {
+      if (contextMenu && !contextMenu.contains(event.target as Node)) {
+        closeContextMenu();
+      }
+    };
+    contextDismiss = dismiss;
+    window.addEventListener("pointerdown", dismiss);
+  }, 0);
+}
+
+function noteMenu(meta: NoteMeta, x: number, y: number): void {
+  showContextMenu(
+    [
+      { label: "Open", run: () => void openNote(meta.path) },
+      {
+        label: isPinned(meta.path) ? "Unpin" : "Pin",
+        run: () => {
+          if (current?.path !== meta.path) {
+            void openNote(meta.path).then(() => togglePin());
+          } else {
+            togglePin();
+          }
+        },
+      },
+      {
+        label: "Copy wiki link",
+        run: () => {
+          void navigator.clipboard?.writeText(`[[${meta.title}]]`);
+          toast("Wiki link copied.");
+        },
+      },
+      {
+        label: "Rename or move…",
+        run: () => {
+          if (current?.path === meta.path) void renameCurrentNote();
+          else void openNote(meta.path).then(() => renameCurrentNote());
+        },
+      },
+      {
+        label: "Delete…",
+        run: () => {
+          if (current?.path === meta.path) void deleteCurrentNote();
+          else void openNote(meta.path).then(() => deleteCurrentNote());
+        },
+      },
+    ],
+    x,
+    y,
+  );
+}
+
+function folderMenu(node: TreeFolder, x: number, y: number): void {
+  showContextMenu(
+    [
+      { label: "New note here", run: () => openPalette("new", node.path) },
+      { label: expanded.has(node.path) ? "Collapse" : "Expand", run: () => toggleFolder(node.path) },
+      {
+        label: "Copy folder path",
+        run: () => {
+          void navigator.clipboard?.writeText(node.path);
+          toast("Folder path copied.");
+        },
+      },
+    ],
+    x,
+    y,
+  );
 }
 
 function noteButton(
@@ -893,7 +1260,29 @@ function noteButton(
   const folder = folderOf(meta.path);
   if (showFolder && folder) button.append(h("span", "note-item-path", folder));
   button.addEventListener("click", () => void openNote(meta.path));
+  button.addEventListener("contextmenu", (event) => {
+    event.preventDefault();
+    noteMenu(meta, event.clientX, event.clientY);
+  });
   return button;
+}
+
+async function saveCurrentSearch(): Promise<void> {
+  if (!query.trim()) return;
+  const name = await askText(
+    "Save this search",
+    "Give it a short name. Saved searches appear when the search box is empty.",
+    "Name",
+    query.trim(),
+    "Save",
+  );
+  if (name === null || !name.trim()) return;
+  savedSearches = [
+    { name: name.trim(), query: query.trim() },
+    ...savedSearches.filter((item) => item.name !== name.trim()),
+  ].slice(0, 20);
+  localStorage.setItem(listKey("saved-searches"), JSON.stringify(savedSearches));
+  toast(`Saved search “${name.trim()}”.`);
 }
 
 function renderHits(): void {
@@ -902,7 +1291,15 @@ function renderHits(): void {
     shell.results.replaceChildren();
     return;
   }
-  const nodes: HTMLElement[] = [h("div", "section-label", "In content")];
+  const header = h("div", "results-head");
+  header.append(h("span", "section-label", "In content"));
+  if (query.trim().length > 0) {
+    const save = h("button", "results-save", "Save search");
+    save.type = "button";
+    save.addEventListener("click", () => void saveCurrentSearch());
+    header.append(save);
+  }
+  const nodes: HTMLElement[] = [header];
   for (const hit of hits.slice(0, 20)) {
     const row = h("button", "hit");
     row.type = "button";
@@ -910,7 +1307,10 @@ function renderHits(): void {
     const snippet = h("span", "hit-snippet");
     snippet.innerHTML = snippetHtml(hit.snippet);
     row.append(snippet);
-    row.addEventListener("click", () => void openNote(hit.path));
+    row.addEventListener("click", () => {
+      rememberSearch(query);
+      void openNote(hit.path);
+    });
     nodes.push(row);
   }
   shell.results.replaceChildren(...nodes);
@@ -918,10 +1318,16 @@ function renderHits(): void {
 
 /* ----------------------------------------------------------------- notes */
 
-async function openNote(path: string, opts: { focus?: boolean } = {}): Promise<void> {
+async function openNote(
+  path: string,
+  opts: { focus?: boolean; recordHistory?: boolean; addTab?: boolean } = {},
+): Promise<void> {
   if (!info || !editor) return;
   if (graphOpen) closeGraph();
-  if (dirty) await saveNow();
+  if (dirty) {
+    await saveNow();
+    if (dirty) return;
+  }
   const sequence = ++openSequence;
   try {
     const content = await api.readNote(path);
@@ -963,6 +1369,19 @@ async function openNote(path: string, opts: { focus?: boolean } = {}): Promise<v
     localStorage.setItem(lastKey(), path);
     shell?.root.classList.remove("menu-open");
     expandAncestors(content.path);
+    if (opts.recordHistory !== false) recordHistory(content.path);
+    recordRecent(content.path);
+    renderBreadcrumbs(content.path);
+    if (opts.addTab !== false) {
+      const existing = tabs.findIndex((tab) => tab.path === content.path);
+      if (existing >= 0) {
+        activeTab = existing;
+      } else {
+        tabs.push({ path: content.path, title: content.title });
+        activeTab = tabs.length - 1;
+      }
+    }
+    renderTabs();
 
     renderList();
     renderHits();
@@ -984,7 +1403,9 @@ function setEmpty(empty: boolean): void {
     shell.words.textContent = "—";
     shell.backlinks.replaceChildren();
     shell.outgoing.replaceChildren();
+    renderBreadcrumbs(null);
   }
+  renderTabs();
   updateNoteActions();
 }
 
@@ -992,6 +1413,7 @@ function updateNoteActions(): void {
   if (!shell) return;
   shell.deleteNote.disabled = current === null;
   shell.renameNote.disabled = current === null;
+  updatePinButton();
 }
 
 function onEditorChange(): void {
@@ -1022,8 +1444,11 @@ async function saveNow(): Promise<void> {
       current.title = result.title;
       const meta = byPath.get(path);
       if (meta) meta.title = result.title;
+      const tab = tabs.find((item) => item.path === path);
+      if (tab) tab.title = result.title;
       rebuildIndexes();
       renderList();
+      renderTabs();
       if (shell) shell.title.textContent = result.title;
       document.title = `${result.title} — Helio`;
     }
@@ -1123,17 +1548,32 @@ async function deleteCurrentNote(): Promise<void> {
   try {
     const trashed = await api.deleteNote(path);
     byPath.delete(path);
+    forgetWorkspacePath(path);
+    const removedTab = tabs.findIndex((tab) => tab.path === path);
+    if (removedTab >= 0) tabs.splice(removedTab, 1);
+    if (removedTab >= 0 && removedTab < activeTab) activeTab -= 1;
     rebuildIndexes();
     if (current?.path === path) {
-      current = null;
-      dirty = false;
-      readOnly = false;
-      editor?.setValue("");
-      editor?.setReadOnly(false);
-      setEmpty(true);
-      document.title = "Helio";
+      if (tabs.length > 0) {
+        activeTab = Math.max(0, Math.min(removedTab, tabs.length - 1));
+        await openNote(tabs[activeTab].path, {
+          recordHistory: false,
+          addTab: false,
+          focus: false,
+        });
+      } else {
+        activeTab = -1;
+        current = null;
+        dirty = false;
+        readOnly = false;
+        editor?.setValue("");
+        editor?.setReadOnly(false);
+        setEmpty(true);
+        document.title = "Helio";
+      }
     }
     renderList();
+    renderTabs();
     updateNoteActions();
     void refreshStats();
     toast(`Deleted “${title}”.`, {
@@ -1186,6 +1626,12 @@ async function renameCurrentNote(): Promise<void> {
   try {
     const moved = await api.moveNote(from, to);
     byPath.delete(from);
+    replaceWorkspacePath(from, moved.path);
+    const tab = tabs.find((item) => item.path === from);
+    if (tab) {
+      tab.path = moved.path;
+      tab.title = moved.title;
+    }
     registerNote({ path: moved.path, title: moved.title }, true);
     await openNote(moved.path);
     void refreshStats();
@@ -1202,6 +1648,12 @@ async function undoMove(from: string, to: string, title: string): Promise<void> 
   try {
     const moved = await api.moveNote(from, to);
     byPath.delete(from);
+    replaceWorkspacePath(from, moved.path);
+    const tab = tabs.find((item) => item.path === from);
+    if (tab) {
+      tab.path = moved.path;
+      tab.title = moved.title;
+    }
     registerNote({ path: moved.path, title: moved.title }, true);
     await openNote(moved.path);
     void refreshStats();
@@ -1222,21 +1674,514 @@ function setWords(words: number): void {
   shell.words.textContent = `${formatNumber(words)} words`;
 }
 
+/* ------------------------------------------------------- workspace shell */
+
+function listKey(kind: string): string {
+  return `helio:${kind}:${info?.root ?? ""}`;
+}
+
+function readPathList(key: string): string[] {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(key) ?? "[]");
+    if (!Array.isArray(value)) return [];
+    return value.filter((item): item is string => typeof item === "string");
+  } catch {
+    return [];
+  }
+}
+
+function writePathList(key: string, value: string[]): void {
+  localStorage.setItem(key, JSON.stringify(value));
+}
+
+function loadWorkspaceState(): void {
+  pinnedPaths = readPathList(listKey("pinned"));
+  recentPaths = readPathList(listKey("recent"));
+  searchHistory = readPathList(listKey("search-history"));
+  try {
+    const raw: unknown = JSON.parse(localStorage.getItem(listKey("saved-searches")) ?? "[]");
+    savedSearches = Array.isArray(raw)
+      ? raw.filter(
+          (item): item is { name: string; query: string } =>
+            !!item &&
+            typeof item === "object" &&
+            typeof (item as { name?: unknown }).name === "string" &&
+            typeof (item as { query?: unknown }).query === "string",
+        )
+      : [];
+  } catch {
+    savedSearches = [];
+  }
+  navHistory = [];
+  navIndex = -1;
+  loadPaneWidths();
+}
+
+function recordHistory(path: string): void {
+  if (navIndex >= 0 && navHistory[navIndex] === path) {
+    updateNavButtons();
+    return;
+  }
+  navHistory = navHistory.slice(0, navIndex + 1);
+  navHistory.push(path);
+  if (navHistory.length > 50) navHistory.shift();
+  navIndex = navHistory.length - 1;
+  updateNavButtons();
+}
+
+function recordRecent(path: string): void {
+  recentPaths = [path, ...recentPaths.filter((item) => item !== path)].slice(0, 8);
+  writePathList(listKey("recent"), recentPaths);
+}
+
+function renderTabs(): void {
+  if (!shell) return;
+  const nodes: HTMLElement[] = tabs.map((tab, index) => {
+    const button = h("div", "tab" + (index === activeTab ? " active" : ""));
+    button.dataset.tab = tab.path;
+    const label = h("button", "tab-title", tab.title || tab.path);
+    label.type = "button";
+    label.title = tab.path;
+    label.addEventListener("click", () => {
+      if (index !== activeTab) void openNote(tab.path);
+    });
+    const close = h("button", "tab-close", "×");
+    close.type = "button";
+    close.title = `Close ${tab.title || tab.path}`;
+    close.setAttribute("aria-label", `Close ${tab.title || tab.path}`);
+    close.addEventListener("click", (event) => {
+      event.stopPropagation();
+      void closeTab(index);
+    });
+    button.append(label, close);
+    return button;
+  });
+  const add = h("button", "tab-new", "+");
+  add.type = "button";
+  add.title = "New note";
+  add.setAttribute("aria-label", "New note");
+  add.addEventListener("click", () => openPalette("new"));
+  nodes.push(add);
+  shell.tabBar.replaceChildren(...nodes);
+  const active = shell.tabBar.querySelector<HTMLElement>(".tab.active");
+  if (active && typeof active.scrollIntoView === "function") {
+    active.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+}
+
+async function closeTab(index: number): Promise<void> {
+  const tab = tabs[index];
+  if (!tab) return;
+  if (current?.path === tab.path && dirty) {
+    await saveNow();
+    if (dirty) return;
+  }
+  const wasActive = index === activeTab;
+  tabs.splice(index, 1);
+  if (tabs.length === 0) {
+    activeTab = -1;
+    current = null;
+    dirty = false;
+    readOnly = false;
+    editor?.setValue("");
+    setEmpty(true);
+    renderTabs();
+    return;
+  }
+  if (wasActive) {
+    const next = Math.min(index, tabs.length - 1);
+    await openNote(tabs[next].path, { recordHistory: false, addTab: false });
+  } else if (index < activeTab) {
+    activeTab -= 1;
+  }
+  renderTabs();
+}
+
+function updateNavButtons(): void {
+  if (!shell) return;
+  shell.back.disabled = navIndex <= 0;
+  shell.forward.disabled = navIndex < 0 || navIndex >= navHistory.length - 1;
+}
+
+async function goHistory(delta: number): Promise<void> {
+  const next = navIndex + delta;
+  if (next < 0 || next >= navHistory.length) return;
+  navIndex = next;
+  updateNavButtons();
+  await openNote(navHistory[next], { recordHistory: false, focus: false });
+}
+
+function renderBreadcrumbs(path: string | null): void {
+  if (!shell) return;
+  if (!path) {
+    shell.breadcrumbs.replaceChildren();
+    return;
+  }
+  const nodes: HTMLElement[] = [];
+  const root = h("button", "breadcrumb", "Compendium");
+  root.type = "button";
+  root.addEventListener("click", () => {
+    query = "";
+    shell!.search.value = "";
+    renderList();
+    renderHits();
+  });
+  nodes.push(root);
+  const parts = path.split("/");
+  let prefix = "";
+  for (let index = 0; index < parts.length; index += 1) {
+    prefix = prefix ? `${prefix}/${parts[index]}` : parts[index];
+    nodes.push(h("span", "breadcrumb-sep", "/"));
+    const isNote = index === parts.length - 1;
+    const label = isNote ? parts[index].replace(/\.md$/i, "") : parts[index];
+    const item = h(
+      isNote ? "span" : "button",
+      `breadcrumb${isNote ? " current" : ""}`,
+      label,
+    );
+    if (!isNote) {
+      (item as HTMLButtonElement).type = "button";
+      const folder = prefix;
+      item.addEventListener("click", () => revealFolder(folder));
+    }
+    nodes.push(item);
+  }
+  shell.breadcrumbs.replaceChildren(...nodes);
+}
+
+function revealFolder(path: string): void {
+  if (!shell) return;
+  if (path) {
+    let upto = "";
+    for (const part of path.split("/")) {
+      upto = upto ? `${upto}/${part}` : part;
+      expanded.add(upto);
+    }
+  }
+  saveExpanded();
+  renderList();
+  const row = shell.list.querySelector<HTMLElement>(
+    `[data-folder="${CSS.escape(path)}"]`,
+  );
+  if (row && typeof row.scrollIntoView === "function") {
+    row.scrollIntoView({ block: "nearest" });
+  }
+}
+
+function toggleFocusMode(): void {
+  if (!shell) return;
+  focusMode = !focusMode;
+  localStorage.setItem("helio:focus-mode", focusMode ? "1" : "0");
+  applyFocusMode();
+}
+
+function applyFocusMode(): void {
+  if (!shell) return;
+  shell.root.classList.toggle("focus-mode", focusMode);
+  shell.focusToggle.textContent = focusMode ? "Exit focus" : "Focus";
+  shell.focusToggle.classList.toggle("active", focusMode);
+}
+
+function isPinned(path: string): boolean {
+  return pinnedPaths.includes(path);
+}
+
+function updatePinButton(): void {
+  if (!shell) return;
+  shell.pinNote.disabled = current === null;
+  const pinned = current ? isPinned(current.path) : false;
+  shell.pinNote.textContent = pinned ? "Pinned" : "Pin";
+  shell.pinNote.classList.toggle("active", pinned);
+}
+
+function togglePin(): void {
+  if (!current) return;
+  const path = current.path;
+  if (isPinned(path)) {
+    pinnedPaths = pinnedPaths.filter((item) => item !== path);
+  } else {
+    pinnedPaths = [path, ...pinnedPaths.filter((item) => item !== path)];
+  }
+  writePathList(listKey("pinned"), pinnedPaths);
+  updatePinButton();
+  renderList();
+  toast(isPinned(path) ? "Pinned to the sidebar." : "Unpinned.");
+}
+
+function renderQuickSections(): void {
+  if (!shell) return;
+  if (query.trim().length > 0) {
+    shell.pinned.replaceChildren();
+    shell.recent.replaceChildren();
+    return;
+  }
+  const render = (host: HTMLElement, title: string, paths: string[]) => {
+    const valid = paths.filter((path) => byPath.has(path));
+    if (valid.length === 0) {
+      host.replaceChildren();
+      return;
+    }
+    const heading = h("div", "quick-heading");
+    heading.append(h("span", "", title));
+    const rows: HTMLElement[] = [heading];
+    for (const path of valid.slice(0, 8)) {
+      const meta = byPath.get(path);
+      if (meta) rows.push(noteButton(meta, 0, true));
+    }
+    host.replaceChildren(...rows);
+  };
+  render(shell.pinned, "Pinned", pinnedPaths);
+  render(shell.recent, "Recent", recentPaths);
+}
+
+function forgetWorkspacePath(path: string): void {
+  pinnedPaths = pinnedPaths.filter((item) => item !== path);
+  recentPaths = recentPaths.filter((item) => item !== path);
+  navHistory = navHistory.filter((item) => item !== path);
+  navIndex = Math.min(navIndex, navHistory.length - 1);
+  writePathList(listKey("pinned"), pinnedPaths);
+  writePathList(listKey("recent"), recentPaths);
+  updateNavButtons();
+}
+
+function replaceWorkspacePath(from: string, to: string): void {
+  const replace = (items: string[]) =>
+    items.map((item) => (item === from ? to : item));
+  pinnedPaths = replace(pinnedPaths);
+  recentPaths = replace(recentPaths);
+  navHistory = replace(navHistory);
+  writePathList(listKey("pinned"), pinnedPaths);
+  writePathList(listKey("recent"), recentPaths);
+}
+
+function paneStorageKey(): string {
+  return `helio:panes:${info?.root ?? ""}`;
+}
+
+function applyPaneWidths(): void {
+  const root = document.documentElement;
+  const raw = localStorage.getItem(paneStorageKey());
+  if (!raw) return;
+  try {
+    const widths = JSON.parse(raw) as { sidebar?: number; rail?: number };
+    if (Number.isFinite(widths.sidebar)) {
+      root.style.setProperty("--sidebar-width", `${widths.sidebar}px`);
+    }
+    if (Number.isFinite(widths.rail)) {
+      root.style.setProperty("--rail-width", `${widths.rail}px`);
+    }
+  } catch {
+    // Ignore corrupt layout state; defaults are fine.
+  }
+}
+
+function loadPaneWidths(): void {
+  applyPaneWidths();
+}
+
+function savePaneWidth(side: string, width: number): void {
+  let widths: { sidebar?: number; rail?: number } = {};
+  try {
+    widths = JSON.parse(localStorage.getItem(paneStorageKey()) ?? "{}");
+  } catch {
+    widths = {};
+  }
+  if (side === "sidebar") widths.sidebar = width;
+  else widths.rail = width;
+  localStorage.setItem(paneStorageKey(), JSON.stringify(widths));
+}
+
+function setupResizers(): void {
+  for (const handle of document.querySelectorAll<HTMLElement>("[data-resizer]")) {
+    const side = handle.dataset.resizer ?? "sidebar";
+    const variable = side === "sidebar" ? "--sidebar-width" : "--rail-width";
+    const defaultWidth = side === "sidebar" ? 274 : 304;
+    const min = side === "sidebar" ? 200 : 220;
+    const max = side === "sidebar" ? 420 : 520;
+
+    const currentWidth = () => {
+      const value = Number.parseFloat(
+        getComputedStyle(document.documentElement).getPropertyValue(variable),
+      );
+      return Number.isFinite(value) ? value : defaultWidth;
+    };
+
+    handle.addEventListener("dblclick", () => {
+      document.documentElement.style.setProperty(variable, `${defaultWidth}px`);
+      savePaneWidth(side, defaultWidth);
+    });
+
+    handle.addEventListener("keydown", (event) => {
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+      event.preventDefault();
+      const direction = event.key === "ArrowLeft" ? -1 : 1;
+      const delta = side === "sidebar" ? direction : -direction;
+      const width = Math.min(max, Math.max(min, currentWidth() + delta * 10));
+      document.documentElement.style.setProperty(variable, `${width}px`);
+      savePaneWidth(side, width);
+    });
+
+    handle.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      const startX = event.clientX;
+      const startWidth = currentWidth();
+      handle.classList.add("dragging");
+      document.body.style.cursor = "col-resize";
+      document.body.style.userSelect = "none";
+
+      const move = (moveEvent: PointerEvent) => {
+        const raw = side === "sidebar"
+          ? startWidth + moveEvent.clientX - startX
+          : startWidth - (moveEvent.clientX - startX);
+        const width = Math.min(max, Math.max(min, raw));
+        document.documentElement.style.setProperty(variable, `${width}px`);
+      };
+      const up = () => {
+        handle.classList.remove("dragging");
+        document.body.style.cursor = "";
+        document.body.style.userSelect = "";
+        savePaneWidth(side, currentWidth());
+        window.removeEventListener("pointermove", move);
+        window.removeEventListener("pointerup", up);
+      };
+      window.addEventListener("pointermove", move);
+      window.addEventListener("pointerup", up);
+    });
+  }
+}
+
 /* ------------------------------------------------------------------ rail */
+
+function showRailTab(tab: "links" | "outline" | "info"): void {
+  if (!shell) return;
+  railTab = tab;
+  const entries = [
+    ["links", shell.railLinks, shell.railLinksPanel],
+    ["outline", shell.railOutline, shell.railOutlinePanel],
+    ["info", shell.railInfo, shell.railInfoPanel],
+  ] as const;
+  for (const [name, button, panel] of entries) {
+    const active = name === tab;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-selected", String(active));
+    panel.hidden = !active;
+  }
+}
 
 async function loadRail(path: string): Promise<void> {
   if (!shell) return;
   try {
-    const [backlinks, links] = await Promise.all([
+    const [backlinks, unlinked, links, headings, history] = await Promise.all([
       api.backlinks(path),
+      api.unlinked(path),
       api.outgoing(path),
+      api.headings(path),
+      api.history(path),
     ]);
     if (current?.path !== path) return;
     renderBacklinks(backlinks);
+    renderUnlinked(unlinked);
     renderOutgoing(links);
+    renderOutline(headings);
+    renderHistory(history);
+    renderProperties(current?.contents ?? "");
   } catch {
     // The rail is supplementary; a failure should not interrupt writing.
   }
+}
+
+function renderHistory(entries: HistoryEntry[]): void {
+  if (!shell) return;
+  if (entries.length === 0) {
+    shell.history.replaceChildren(
+      h("div", "rail-empty", "No saved versions yet. Helio keeps a previous copy when you save over an existing note."),
+    );
+    return;
+  }
+  shell.history.replaceChildren(
+    ...entries.slice(0, 30).map((entry) => {
+      const row = h("button", "rail-link history-row");
+      row.type = "button";
+      const when = new Date(entry.ts_ms).toLocaleString([], {
+        month: "short",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+      row.append(h("span", "", when), h("span", "kind", formatBytes(entry.size)));
+      row.title = "Restore this version";
+      row.addEventListener("click", () => void restoreHistory(entry));
+      return row;
+    }),
+  );
+}
+
+async function restoreHistory(entry: HistoryEntry): Promise<void> {
+  if (!current) return;
+  const path = current.path;
+  const confirmed = await askConfirm(
+    "Restore this version?",
+    "The current contents are saved as a new version first, so this restore can itself be undone.",
+    "Restore",
+  );
+  if (!confirmed) return;
+  try {
+    await api.restoreHistory(path, entry.id);
+    await openNote(path, { recordHistory: false, addTab: false, focus: false });
+    toast("Version restored.");
+  } catch (error) {
+    toast(`Could not restore the version: ${message(error)}`);
+  }
+}
+
+function renderProperties(contents: string): void {
+  if (!shell) return;
+  const match = contents.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
+  if (!match) {
+    shell.properties.replaceChildren(
+      h("div", "rail-empty", "No frontmatter in this note."),
+    );
+    return;
+  }
+  const rows: HTMLElement[] = [];
+  for (const line of match[1].split(/\r?\n/)) {
+    if (!line.trim() || line.trimStart().startsWith("#")) continue;
+    const cut = line.indexOf(":");
+    if (cut === -1) continue;
+    const key = line.slice(0, cut).trim();
+    const value = line.slice(cut + 1).trim();
+    if (!key) continue;
+    const row = h("div", "property-row");
+    row.append(h("span", "property-key", key), h("span", "property-value", value));
+    rows.push(row);
+  }
+  shell.properties.replaceChildren(
+    ...(rows.length > 0
+      ? rows
+      : [h("div", "rail-empty", "Frontmatter is empty.")]),
+  );
+}
+
+function renderOutline(headings: Heading[]): void {
+  if (!shell) return;
+  if (headings.length === 0) {
+    shell.outline.replaceChildren(h("div", "rail-empty", "No headings in this note."));
+    return;
+  }
+  shell.outline.replaceChildren(
+    ...headings.slice(0, 500).map((heading) => {
+      const row = h(
+        "button",
+        `rail-link outline-level-${Math.min(6, Math.max(1, heading.level))}`,
+      );
+      row.type = "button";
+      row.append(h("span", "", heading.text || "Untitled heading"));
+      row.title = `Go to line ${heading.line}`;
+      row.addEventListener("click", () => editor?.gotoLine(heading.line));
+      return row;
+    }),
+  );
 }
 
 function renderBacklinks(list: NoteMeta[]): void {
@@ -1247,6 +2192,25 @@ function renderBacklinks(list: NoteMeta[]): void {
   }
   shell.backlinks.replaceChildren(
     ...list.slice(0, 40).map((meta) => {
+      const row = h("button", "rail-link");
+      row.type = "button";
+      row.append(h("span", "", meta.title));
+      row.addEventListener("click", () => void openNote(meta.path));
+      return row;
+    }),
+  );
+}
+
+function renderUnlinked(list: NoteMeta[]): void {
+  if (!shell) return;
+  if (list.length === 0) {
+    shell.unlinked.replaceChildren(
+      h("div", "rail-empty", "No unlinked mentions."),
+    );
+    return;
+  }
+  shell.unlinked.replaceChildren(
+    ...list.slice(0, 30).map((meta) => {
       const row = h("button", "rail-link");
       row.type = "button";
       row.append(h("span", "", meta.title));
@@ -1306,6 +2270,106 @@ function findNote(target: string): NoteMeta | undefined {
 const ATTACHMENT_RE =
   /\.(png|jpe?g|gif|webp|avif|svg|pdf|mp4|mov|m4v|mp3|wav|ogg|zip|tar|gz)$/i;
 
+let attachmentView: HTMLElement | null = null;
+
+function closeAttachment(): void {
+  attachmentView?.remove();
+  attachmentView = null;
+}
+
+function attachmentMime(path: string): string {
+  const ext = path.split(".").pop()?.toLowerCase() ?? "";
+  const types: Record<string, string> = {
+    png: "image/png",
+    jpg: "image/jpeg",
+    jpeg: "image/jpeg",
+    gif: "image/gif",
+    webp: "image/webp",
+    avif: "image/avif",
+    svg: "image/svg+xml",
+    pdf: "application/pdf",
+    mp4: "video/mp4",
+    m4v: "video/mp4",
+    mov: "video/quicktime",
+    mp3: "audio/mpeg",
+    wav: "audio/wav",
+    ogg: "audio/ogg",
+  };
+  return types[ext] ?? "application/octet-stream";
+}
+
+async function openAttachment(rawPath: string): Promise<void> {
+  const candidates = [rawPath.replace(/^\/+/, "")];
+  if (current && !rawPath.includes("/")) {
+    candidates.push(`${folderOf(current.path)}/${rawPath}`);
+  }
+  let loaded: { path: string; data: string } | null = null;
+  let lastError: unknown = null;
+  for (const path of candidates) {
+    try {
+      loaded = await api.readAttachment(path);
+      break;
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  if (!loaded) {
+    toast(`Could not open attachment: ${message(lastError)}`);
+    return;
+  }
+
+  closeAttachment();
+  const overlay = h("div", "attachment-view");
+  const box = h("div", "attachment-box");
+  const head = h("div", "attachment-head");
+  head.append(h("span", "attachment-name", loaded.path));
+  const close = h("button", "icon-btn", "✕");
+  close.type = "button";
+  close.title = "Close preview";
+  close.setAttribute("aria-label", "Close preview");
+  close.addEventListener("click", closeAttachment);
+  head.append(close);
+  const body = h("div", "attachment-body");
+  const mime = attachmentMime(loaded.path);
+  const src = `data:${mime};base64,${loaded.data}`;
+  if (mime.startsWith("image/")) {
+    const image = h("img", "attachment-image");
+    image.src = src;
+    image.alt = loaded.path;
+    body.append(image);
+  } else if (mime.startsWith("video/")) {
+    const video = h("video", "attachment-media");
+    video.src = src;
+    video.controls = true;
+    body.append(video);
+  } else if (mime.startsWith("audio/")) {
+    const audio = h("audio", "attachment-media");
+    audio.src = src;
+    audio.controls = true;
+    body.append(audio);
+  } else if (mime === "application/pdf") {
+    const frame = h("iframe", "attachment-frame");
+    frame.src = src;
+    frame.title = loaded.path;
+    body.append(frame);
+  } else {
+    body.append(
+      h(
+        "div",
+        "rail-empty",
+        "This file type cannot be previewed yet. It is safe on disk in the compendium.",
+      ),
+    );
+  }
+  box.append(head, body);
+  overlay.append(box);
+  overlay.addEventListener("mousedown", (event) => {
+    if (event.target === overlay) closeAttachment();
+  });
+  document.body.append(overlay);
+  attachmentView = overlay;
+}
+
 /// Follows a link from the editor or the rail. A missing target is created at
 /// the exact path the link names, so the link resolves immediately.
 async function followWikiLink(rawTarget: string): Promise<void> {
@@ -1318,7 +2382,7 @@ async function followWikiLink(rawTarget: string): Promise<void> {
     return;
   }
   if (ATTACHMENT_RE.test(target)) {
-    toast(`“${target}” is an attachment; previews are not built yet.`);
+    await openAttachment(target);
     return;
   }
   try {
@@ -1662,7 +2726,7 @@ function renderSettings(): void {
 
   const persist = (): void => {
     savePrefs(prefs);
-    applyPrefs(prefs);
+    applyPrefs(prefs, systemAccent);
   };
 
   const appearance = section("Appearance");
@@ -1684,6 +2748,40 @@ function renderSettings(): void {
   );
   row(
     appearance,
+    "Accent",
+    select(
+      [
+        ["system", "Follow system"],
+        ["amber", "Amber"],
+        ["blue", "Blue"],
+        ["green", "Green"],
+        ["rose", "Rose"],
+      ],
+      prefs.accent,
+      (value) => {
+        prefs.accent = value as Prefs["accent"];
+        persist();
+      },
+    ),
+    "System uses the OS highlight color when it can be read, with amber as fallback.",
+  );
+  row(
+    appearance,
+    "Density",
+    select(
+      [
+        ["comfortable", "Comfortable"],
+        ["compact", "Compact"],
+      ],
+      prefs.density,
+      (value) => {
+        prefs.density = value as Prefs["density"];
+        persist();
+      },
+    ),
+  );
+  row(
+    appearance,
     "Editor font",
     select(
       [
@@ -1697,6 +2795,15 @@ function renderSettings(): void {
         persist();
       },
     ),
+  );
+  const importObsidian = h("button", "settings-btn", "Import appearance…");
+  importObsidian.type = "button";
+  importObsidian.addEventListener("click", () => void importObsidianAppearance());
+  row(
+    appearance,
+    "From Obsidian",
+    importObsidian,
+    "Reads .obsidian/appearance.json for theme, font size and text font. The vault is not modified.",
   );
 
   const sizeControl = h("div", "settings-control");
@@ -2062,6 +3169,34 @@ async function offerAndroidUpdate(update: AndroidUpdate): Promise<void> {
   }
 }
 
+async function importObsidianAppearance(): Promise<void> {
+  try {
+    const picked = await openDialog({
+      directory: true,
+      multiple: false,
+      title: "Choose an Obsidian vault",
+    });
+    if (typeof picked !== "string" || !picked) return;
+    const appearance = await api.importObsidianAppearance(picked);
+    if (appearance.theme === "obsidian") prefs.theme = "dark";
+    else if (appearance.theme === "moonstone") prefs.theme = "light";
+    else if (appearance.theme === "system") prefs.theme = "system";
+    if (appearance.base_font_size) {
+      prefs.fontSize = Math.min(22, Math.max(13, appearance.base_font_size));
+    }
+    const font = (appearance.text_font ?? "").toLowerCase();
+    if (font.includes("mono")) prefs.font = "mono";
+    else if (font.includes("serif")) prefs.font = "serif";
+    else if (font) prefs.font = "sans";
+    savePrefs(prefs);
+    applyPrefs(prefs, systemAccent);
+    renderSettings();
+    toast("Imported Obsidian appearance. The vault was not modified.");
+  } catch (error) {
+    toast(`Could not import Obsidian appearance: ${message(error)}`);
+  }
+}
+
 async function backupCompendium(): Promise<void> {
   try {
     const picked = await openDialog({
@@ -2266,6 +3401,10 @@ function applyExternal(fresh: NoteContent): void {
   editor.setValue(fresh.contents.replace(/\r\n/g, "\n"));
   dirty = false;
   lastSavedAt = Date.now();
+  const tab = tabs.find((item) => item.path === fresh.path);
+  if (tab) tab.title = fresh.title;
+  renderTabs();
+  renderProperties(fresh.contents);
   if (shell) {
     shell.title.textContent = fresh.title;
     setWords(fresh.words);
@@ -2341,6 +3480,78 @@ function filteredNotes(needle: string): NoteMeta[] {
   return scored.slice(0, 60).map((s) => s.meta);
 }
 
+function builtinActions(): PaletteAction[] {
+  const actions: PaletteAction[] = [
+    {
+      title: "New note",
+      hint: "⌘N",
+      run: () => openPalette("new"),
+    },
+    {
+      title: "New folder",
+      hint: "⌘⇧N",
+      run: () => openPalette("folder"),
+    },
+    {
+      title: focusMode ? "Exit focus mode" : "Enter focus mode",
+      hint: "⌘⇧D",
+      run: () => toggleFocusMode(),
+    },
+    {
+      title: "Toggle link graph",
+      hint: "graph",
+      run: () => {
+        if (graphOpen) closeGraph();
+        else void openGraph(!current);
+      },
+    },
+    {
+      title: "Search notes",
+      hint: "⌘⇧F",
+      run: () => focusSearch(),
+    },
+    {
+      title: "Settings",
+      hint: "⌘,",
+      run: () => openSettings(),
+    },
+  ];
+  if (current) {
+    actions.unshift(
+      {
+        title: isPinned(current.path) ? "Unpin this note" : "Pin this note",
+        hint: current.path,
+        run: () => togglePin(),
+      },
+      {
+        title: "Rename or move this note",
+        hint: current.path,
+        run: () => void renameCurrentNote(),
+      },
+      {
+        title: "Delete this note",
+        hint: current.path,
+        run: () => void deleteCurrentNote(),
+      },
+    );
+  }
+  if (!isMobilePreview) {
+    actions.push(
+      {
+        title: "Create a verified backup",
+        hint: "Settings → Backup",
+        run: () => void backupCompendium(),
+      },
+      {
+        title: "Check for updates",
+        hint: "signed release feed",
+        run: () => void checkForUpdates(true),
+      },
+    );
+  }
+  return actions;
+}
+
 function renderPalette(): void {
   if (!shell) return;
   const needle = shell.paletteInput.value.trim().toLowerCase();
@@ -2364,6 +3575,13 @@ function renderPalette(): void {
     return;
   }
 
+  const actions = builtinActions().filter((action) => {
+    if (!needle) return true;
+    return (
+      action.title.toLowerCase().includes(needle) ||
+      action.hint.toLowerCase().includes(needle)
+    );
+  });
   const commands = enabledCommands().filter((command) => {
     if (!needle) return true;
     return (
@@ -2373,6 +3591,7 @@ function renderPalette(): void {
   });
   const noteMatches = filteredNotes(needle);
   paletteRows = [
+    ...actions.map((action) => ({ kind: "action" as const, action })),
     ...commands.map((command) => ({ kind: "command" as const, command })),
     ...noteMatches.map((meta) => ({ kind: "note" as const, meta })),
   ];
@@ -2384,7 +3603,17 @@ function renderPalette(): void {
   const rows = paletteRows.map((entry, index) => {
     const row = h("button", "palette-item" + (index === paletteIndex ? " active" : ""));
     row.type = "button";
-    if (entry.kind === "command") {
+    if (entry.kind === "action") {
+      row.append(
+        h("span", "title", entry.action.title),
+        h("span", "path", entry.action.hint),
+        h("span", "hint", "run"),
+      );
+      row.addEventListener("click", () => {
+        closePalette();
+        void entry.action.run();
+      });
+    } else if (entry.kind === "command") {
       row.append(
         h("span", "title", entry.command.title),
         h("span", "path", entry.command.pluginName),
@@ -2473,7 +3702,8 @@ async function submitPalette(): Promise<void> {
   const chosen = paletteRows[paletteIndex];
   if (!chosen) return;
   closePalette();
-  if (chosen.kind === "command") await runPluginCommand(chosen.command);
+  if (chosen.kind === "action") await chosen.action.run();
+  else if (chosen.kind === "command") await runPluginCommand(chosen.command);
   else await openNote(chosen.meta.path);
 }
 
@@ -2481,6 +3711,16 @@ async function submitPalette(): Promise<void> {
 
 function bindGlobalKeys(): void {
   document.addEventListener("keydown", (event) => {
+    if (attachmentView && event.key === "Escape") {
+      event.preventDefault();
+      closeAttachment();
+      return;
+    }
+    if (contextMenu && event.key === "Escape") {
+      event.preventDefault();
+      closeContextMenu();
+      return;
+    }
     if (shell && !shell.confirm.hidden) {
       if (event.key === "Escape") {
         event.preventDefault();
@@ -2510,6 +3750,9 @@ function bindGlobalKeys(): void {
     } else if (key === "f" && event.shiftKey) {
       event.preventDefault();
       focusSearch();
+    } else if (key === "d" && event.shiftKey) {
+      event.preventDefault();
+      toggleFocusMode();
     } else if (key === "n" && event.shiftKey) {
       event.preventDefault();
       openPalette("folder");

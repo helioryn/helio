@@ -10,6 +10,8 @@ pub struct SearchQuery {
     pub limit: usize,
     /// Restrict to notes carrying this tag (with or without a leading `#`).
     pub tag: Option<String>,
+    /// Restrict to notes under this vault-relative folder.
+    pub folder: Option<String>,
 }
 
 impl SearchQuery {
@@ -18,6 +20,7 @@ impl SearchQuery {
             text: text.into(),
             limit: 50,
             tag: None,
+            folder: None,
         }
     }
 }
@@ -63,10 +66,11 @@ impl Index {
         sql.push_str(
             " AND (?3 IS NULL OR EXISTS (SELECT 1 FROM tags t WHERE t.note = fts.rowid AND t.tag_lc = ?3))",
         );
+        sql.push_str(" AND (?4 IS NULL OR n.path_lc LIKE ?4 ESCAPE '\\')");
         sql.push_str(" ORDER BY score LIMIT ?2");
 
         let mut stmt = self.conn().prepare(&sql)?;
-        let mut rows = stmt.query(params![expr, limit, tag_key(query)])?;
+        let mut rows = stmt.query(params![expr, limit, tag_key(query), folder_key(query)])?;
         let mut hits: Vec<SearchHit> = Vec::with_capacity(limit as usize);
         while let Some(row) = rows.next()? {
             hits.push(SearchHit {
@@ -87,6 +91,22 @@ fn tag_key(query: &SearchQuery) -> Option<String> {
         .as_deref()
         .map(|t| t.trim().trim_start_matches('#').to_lowercase())
         .filter(|t| !t.is_empty())
+}
+
+fn folder_key(query: &SearchQuery) -> Option<String> {
+    let folder = query
+        .folder
+        .as_deref()
+        .map(|f| f.trim().trim_matches('/').to_lowercase())
+        .filter(|f| !f.is_empty())?;
+    let mut escaped = String::with_capacity(folder.len() + 2);
+    for c in folder.chars() {
+        if matches!(c, '\\' | '%' | '_') {
+            escaped.push('\\');
+        }
+        escaped.push(c);
+    }
+    Some(format!("{escaped}/%"))
 }
 
 /// Converts arbitrary user input into a safe FTS5 `MATCH` expression.

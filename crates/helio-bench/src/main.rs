@@ -344,6 +344,7 @@ fn search_bench(
             text: spec.q.clone(),
             limit: 50,
             tag: None,
+            folder: None,
         };
         let t_first = Instant::now();
         let first_hits = index.search(&query)?;

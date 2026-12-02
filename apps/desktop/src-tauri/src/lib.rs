@@ -100,6 +100,34 @@ struct SearchHitDto {
 }
 
 #[derive(Serialize, Clone)]
+struct HistoryDto {
+    id: String,
+    ts_ms: i64,
+    size: u64,
+}
+
+#[derive(Serialize, Clone)]
+struct ObsidianAppearance {
+    theme: Option<String>,
+    base_font_size: Option<f64>,
+    interface_font: Option<String>,
+    text_font: Option<String>,
+}
+
+#[derive(Serialize, Clone)]
+struct AttachmentDto {
+    path: String,
+    data: String,
+}
+
+#[derive(Serialize, Clone)]
+struct HeadingDto {
+    level: u8,
+    text: String,
+    line: u32,
+}
+
+#[derive(Serialize, Clone)]
 struct LinkDto {
     target: String,
     anchor: Option<String>,
@@ -907,6 +935,7 @@ async fn create_note_at(target: String, state: State<'_, AppState>) -> Result<No
 async fn search(
     text: String,
     tag: Option<String>,
+    folder: Option<String>,
     limit: Option<usize>,
     state: State<'_, AppState>,
 ) -> Result<Vec<SearchHitDto>, String> {
@@ -920,6 +949,7 @@ async fn search(
                 text,
                 limit: limit.unwrap_or(50).clamp(1, 200),
                 tag,
+                folder,
             })
             .map_err(|e| e.to_string())?;
         Ok::<_, String>(
@@ -945,6 +975,125 @@ async fn backlinks(path: String, state: State<'_, AppState>) -> Result<Vec<NoteM
         let s = guard.as_ref().ok_or("no compendium is open")?;
         let rows = s.index.backlinks(&path).map_err(|e| e.to_string())?;
         Ok::<_, String>(rows.iter().map(to_meta).collect())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Reads the small, documented subset of `.obsidian/appearance.json` that
+/// Helio can map to its own preferences. Nothing is written to the vault.
+#[tauri::command]
+fn import_obsidian_appearance(root: String) -> Result<ObsidianAppearance, String> {
+    let path = Path::new(&root).join(".obsidian").join("appearance.json");
+    let bytes = std::fs::read(&path).map_err(|e| format!("could not read {}: {e}", path.display()))?;
+    let value: serde_json::Value =
+        serde_json::from_slice(&bytes).map_err(|e| format!("appearance.json is invalid: {e}"))?;
+    let text = |key: &str| value.get(key).and_then(|v| v.as_str()).map(str::to_string);
+    Ok(ObsidianAppearance {
+        theme: text("theme"),
+        base_font_size: value.get("baseFontSize").and_then(|v| v.as_f64()),
+        interface_font: text("interfaceFontFamily"),
+        text_font: text("textFontFamily"),
+    })
+}
+
+#[tauri::command]
+async fn read_attachment(
+    path: String,
+    state: State<'_, AppState>,
+) -> Result<AttachmentDto, String> {
+    use base64::Engine as _;
+    let session = state.session.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let guard = session.lock().map_err(|_| "compendium lock poisoned")?;
+        let s = guard.as_ref().ok_or("no compendium is open")?;
+        let bytes = s.vault.read_asset(&path).map_err(|e| e.to_string())?;
+        Ok::<_, String>(AttachmentDto {
+            path,
+            data: base64::engine::general_purpose::STANDARD.encode(bytes),
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn history(path: String, state: State<'_, AppState>) -> Result<Vec<HistoryDto>, String> {
+    let session = state.session.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let guard = session.lock().map_err(|_| "compendium lock poisoned")?;
+        let s = guard.as_ref().ok_or("no compendium is open")?;
+        let rows = s.index.history(&path).map_err(|e| e.to_string())?;
+        Ok::<_, String>(
+            rows.into_iter()
+                .map(|entry| HistoryDto {
+                    id: entry.id,
+                    ts_ms: entry.ts_ms,
+                    size: entry.size,
+                })
+                .collect(),
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn restore_history(
+    path: String,
+    id: String,
+    state: State<'_, AppState>,
+) -> Result<NoteContent, String> {
+    let session = state.session.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut guard = session.lock().map_err(|_| "compendium lock poisoned")?;
+        let s = guard.as_mut().ok_or("no compendium is open")?;
+        s.index
+            .restore_history(&path, &id)
+            .map_err(|e| e.to_string())?;
+        let row = s
+            .index
+            .note_by_path(&path)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("note not found: {path}"))?;
+        let contents = s.vault.read(&row.path).map_err(|e| e.to_string())?;
+        let words = contents.split_whitespace().count() as u32;
+        Ok::<_, String>(NoteContent {
+            path: row.path,
+            title: row.title,
+            contents,
+            words,
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn unlinked(path: String, state: State<'_, AppState>) -> Result<Vec<NoteMeta>, String> {
+    let session = state.session.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let guard = session.lock().map_err(|_| "compendium lock poisoned")?;
+        let s = guard.as_ref().ok_or("no compendium is open")?;
+        let rows = s.index.unlinked_mentions(&path, 30).map_err(|e| e.to_string())?;
+        Ok::<_, String>(rows.iter().map(to_meta).collect())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn headings(path: String, state: State<'_, AppState>) -> Result<Vec<HeadingDto>, String> {
+    let session = state.session.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let guard = session.lock().map_err(|_| "compendium lock poisoned")?;
+        let s = guard.as_ref().ok_or("no compendium is open")?;
+        let rows = s.index.headings(&path).map_err(|e| e.to_string())?;
+        Ok::<_, String>(
+            rows.into_iter()
+                .map(|(level, text, line)| HeadingDto { level, text, line })
+                .collect(),
+        )
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1060,6 +1209,86 @@ async fn sync_external(
     .map_err(|e| e.to_string())?
 }
 
+
+/// Best-effort OS accent color as `#rrggbb`. Returns `None` when the platform
+/// does not expose one; the shell then uses Helio's amber fallback.
+#[tauri::command]
+fn system_accent_color() -> Option<String> {
+    system_accent()
+}
+
+#[cfg(target_os = "macos")]
+fn system_accent() -> Option<String> {
+    let output = std::process::Command::new("defaults")
+        .args(["read", "-g", "AppleHighlightColor"])
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    let mut parts = text.split_whitespace();
+    let r: f32 = parts.next()?.parse().ok()?;
+    let g: f32 = parts.next()?.parse().ok()?;
+    let b: f32 = parts.next()?.parse().ok()?;
+    Some(format!(
+        "#{:02x}{:02x}{:02x}",
+        (r.clamp(0.0, 1.0) * 255.0).round() as u8,
+        (g.clamp(0.0, 1.0) * 255.0).round() as u8,
+        (b.clamp(0.0, 1.0) * 255.0).round() as u8
+    ))
+}
+
+#[cfg(target_os = "windows")]
+fn system_accent() -> Option<String> {
+    let output = std::process::Command::new("reg")
+        .args([
+            "query",
+            "HKCU\\Software\\Microsoft\\Windows\\DWM",
+            "/v",
+            "ColorizationColor",
+        ])
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    let value = text
+        .lines()
+        .find_map(|line| line.split_whitespace().last())?
+        .trim_start_matches("0x");
+    let color = u32::from_str_radix(value, 16).ok()? & 0x00ff_ffff;
+    Some(format!(
+        "#{:02x}{:02x}{:02x}",
+        (color >> 16) & 0xff,
+        (color >> 8) & 0xff,
+        color & 0xff
+    ))
+}
+
+#[cfg(target_os = "linux")]
+fn system_accent() -> Option<String> {
+    let output = std::process::Command::new("gsettings")
+        .args(["get", "org.gnome.desktop.interface", "accent-color"])
+        .output()
+        .ok()?;
+    let value = String::from_utf8_lossy(&output.stdout);
+    let name = value.trim().trim_matches('\'');
+    let hex = match name {
+        "blue" => "#3584e4",
+        "teal" => "#2190a4",
+        "green" => "#3a944a",
+        "yellow" => "#c88800",
+        "orange" => "#ed5b00",
+        "red" => "#e62d42",
+        "pink" => "#d56199",
+        "purple" => "#9141ac",
+        "slate" => "#6f8396",
+        _ => return None,
+    };
+    Some(hex.to_string())
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+fn system_accent() -> Option<String> {
+    None
+}
+
 #[tauri::command]
 async fn vault_stats(state: State<'_, AppState>) -> Result<StatsDto, String> {
     let session = state.session.clone();
@@ -1106,6 +1335,12 @@ pub fn run() {
             create_folder,
             search,
             backlinks,
+            history,
+            restore_history,
+            unlinked,
+            read_attachment,
+            import_obsidian_appearance,
+            headings,
             outgoing,
             graph,
             plugins,
@@ -1117,6 +1352,7 @@ pub fn run() {
             sync_now,
             sync_external,
             vault_stats,
+            system_accent_color,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Helio");

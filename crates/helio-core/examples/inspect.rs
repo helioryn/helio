@@ -50,6 +50,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             text: q,
             limit: 20,
             tag: None,
+            folder: None,
         })?;
         for hit in &hits {
             println!("  {:>8.3}  {}", hit.score, hit.path);

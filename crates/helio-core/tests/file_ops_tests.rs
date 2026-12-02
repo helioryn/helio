@@ -234,6 +234,29 @@ fn delete_preserves_bytes_that_are_not_valid_utf8() {
 }
 
 #[test]
+fn saving_a_note_keeps_a_restorable_previous_version() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(root, "note.md", "# Version one\n");
+    let mut index = open(root);
+
+    index.save_note("note.md", "# Version two\n").unwrap();
+    let history = index.history("note.md").unwrap();
+    assert_eq!(history.len(), 1);
+    assert_eq!(
+        index.read_history("note.md", &history[0].id).unwrap(),
+        "# Version one\n"
+    );
+
+    index.restore_history("note.md", &history[0].id).unwrap();
+    assert_eq!(
+        fs::read_to_string(root.join("note.md")).unwrap(),
+        "# Version one\n"
+    );
+    assert_eq!(index.search(&SearchQuery::new("version")).unwrap().len(), 1);
+}
+
+#[test]
 fn move_preserves_bytes_identity_links_and_search() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

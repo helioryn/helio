@@ -50,6 +50,25 @@ const mocks = vi.hoisted(() => {
     })),
     listNotes: vi.fn(async () => [...notes]),
     backlinks: vi.fn(async () => []),
+    unlinked: vi.fn(async () => []),
+    history: vi.fn(async (): Promise<Array<{ id: string; ts_ms: number; size: number }>> => []),
+    restoreHistory: vi.fn(async () => ({
+      path: "Note.md",
+      title: "Note",
+      contents: "# Note\n\nBody\n",
+      words: 3,
+    })),
+    headings: vi.fn(async () => []),
+    readAttachment: vi.fn(async (path: string) => ({
+      path,
+      data: "",
+    })),
+    importObsidianAppearance: vi.fn(async () => ({
+      theme: "obsidian",
+      base_font_size: 16,
+      interface_font: null,
+      text_font: null,
+    })),
     outgoing: vi.fn(async () => []),
     graph: vi.fn(async () => ({
       nodes: [],
@@ -83,6 +102,7 @@ const mocks = vi.hoisted(() => {
       updates: [],
       removed: [],
     })),
+    systemAccent: vi.fn(async () => null),
     vaultStats: vi.fn(async () => ({
       notes: notes.length,
       links: 0,
@@ -177,7 +197,7 @@ vi.mock("./updates", () => ({
   installDesktopUpdate: vi.fn(async () => {}),
 }));
 
-async function bootApp(): Promise<void> {
+async function bootApp(extra: Array<{ path: string; title: string }> = []): Promise<void> {
   vi.resetModules();
   window.matchMedia = ((query: string) => ({
     matches: false,
@@ -193,6 +213,7 @@ async function bootApp(): Promise<void> {
     '<div id="app"></div><div id="toasts" class="toasts" aria-live="polite"></div>';
   localStorage.clear();
   mocks.reset();
+  mocks.notes.push(...extra);
   await import("./main");
   await vi.waitFor(() => {
     expect(document.querySelector(".note-title")?.textContent).toBe("Note");
@@ -330,6 +351,71 @@ describe("file operations and recovery", () => {
     );
     await vi.waitFor(() =>
       expect(document.querySelector(".note-title")?.textContent).toBe("Note"),
+    );
+  });
+
+  it("opens notes in tabs, switches between them, and pins the active note", async () => {
+    await bootApp([{ path: "Other.md", title: "Other" }]);
+
+    document
+      .querySelector<HTMLButtonElement>('.note-list [data-path="Other.md"]')!
+      .click();
+    await vi.waitFor(() =>
+      expect(document.querySelectorAll(".tab").length).toBe(2),
+    );
+    await vi.waitFor(() =>
+      expect(document.querySelector(".note-path")?.textContent).toBe("Other.md"),
+    );
+
+    document.querySelector<HTMLButtonElement>(".tab .tab-title")!.click();
+    await vi.waitFor(() =>
+      expect(document.querySelector(".note-path")?.textContent).toBe("Note.md"),
+    );
+
+    byAction("pin-note").click();
+    expect(
+      Object.keys(localStorage).some((key) => key.startsWith("helio:pinned:")),
+    ).toBe(true);
+    expect(byAction("pin-note").textContent).toBe("Pinned");
+  });
+
+  it("toggles focus mode and scopes search syntax", async () => {
+    await bootApp();
+
+    byAction("toggle-focus").click();
+    expect(document.querySelector(".app")?.classList.contains("focus-mode")).toBe(
+      true,
+    );
+    byAction("toggle-focus").click();
+
+    const search = document.querySelector<HTMLInputElement>('[data-ref="search"]')!;
+    search.value = "folder:Projects quartzite";
+    search.dispatchEvent(new Event("input"));
+    await vi.waitFor(() =>
+      expect(mocks.search).toHaveBeenCalledWith("quartzite", null, "Projects", 40),
+    );
+  });
+
+  it("restores a saved note version from the info rail", async () => {
+    mocks.history.mockResolvedValueOnce([
+      { id: "1796000000000000000", ts_ms: Date.now(), size: 12 },
+    ]);
+    await bootApp();
+
+    byAction("rail-info").click();
+    await vi.waitFor(() =>
+      expect(document.querySelector(".history-row")).not.toBeNull(),
+    );
+    document.querySelector<HTMLButtonElement>(".history-row")!.click();
+    await vi.waitFor(() =>
+      expect((document.querySelector(".confirm") as HTMLElement).hidden).toBe(false),
+    );
+    byAction("confirm-accept").click();
+    await vi.waitFor(() =>
+      expect(mocks.restoreHistory).toHaveBeenCalledWith(
+        "Note.md",
+        "1796000000000000000",
+      ),
     );
   });
 

@@ -58,6 +58,30 @@ export interface SearchHit {
   score: number;
 }
 
+export interface HistoryEntry {
+  id: string;
+  ts_ms: number;
+  size: number;
+}
+
+export interface ObsidianAppearance {
+  theme: string | null;
+  base_font_size: number | null;
+  interface_font: string | null;
+  text_font: string | null;
+}
+
+export interface Attachment {
+  path: string;
+  data: string;
+}
+
+export interface Heading {
+  level: number;
+  text: string;
+  line: number;
+}
+
 export interface Link {
   target: string;
   anchor: string | null;
@@ -168,9 +192,22 @@ export const api = {
     invoke<NoteContent>("create_note", { title, folder }),
   createFolder: (path: string) => invoke<string>("create_folder", { path }),
   createNoteAt: (target: string) => invoke<NoteContent>("create_note_at", { target }),
-  search: (text: string, tag: string | null = null, limit = 50) =>
-    invoke<SearchHit[]>("search", { text, tag, limit }),
+  search: (
+    text: string,
+    tag: string | null = null,
+    folder: string | null = null,
+    limit = 50,
+  ) => invoke<SearchHit[]>("search", { text, tag, folder, limit }),
   backlinks: (path: string) => invoke<NoteMeta[]>("backlinks", { path }),
+  unlinked: (path: string) => invoke<NoteMeta[]>("unlinked", { path }),
+  history: (path: string) => invoke<HistoryEntry[]>("history", { path }),
+  restoreHistory: (path: string, id: string) =>
+    invoke<NoteContent>("restore_history", { path, id }),
+  headings: (path: string) => invoke<Heading[]>("headings", { path }),
+  readAttachment: (path: string) =>
+    invoke<Attachment>("read_attachment", { path }),
+  importObsidianAppearance: (root: string) =>
+    invoke<ObsidianAppearance>("import_obsidian_appearance", { root }),
   outgoing: (path: string) => invoke<Link[]>("outgoing", { path }),
   graph: (focus: string | null, whole: boolean) =>
     invoke<GraphData>("graph", { focus, whole }),
@@ -184,6 +221,7 @@ export const api = {
   syncNow: (folder: string) => invoke<SyncReport>("sync_now", { folder }),
   syncExternal: (paths: string[]) => invoke<SyncOutcome>("sync_external", { paths }),
   vaultStats: () => invoke<Stats>("vault_stats"),
+  systemAccent: () => invoke<string | null>("system_accent_color"),
   onIndexProgress: (cb: (p: IndexProgress) => void): Promise<UnlistenFn> =>
     listen<IndexProgress>("index-progress", (event) => cb(event.payload)),
   onVaultChanged: (cb: (paths: string[]) => void): Promise<UnlistenFn> =>

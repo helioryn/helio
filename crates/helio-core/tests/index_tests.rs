@@ -102,6 +102,65 @@ fn builds_links_tags_and_search() {
 }
 
 #[test]
+fn rebuilding_the_index_preserves_plugin_and_sync_state() {
+    let dir = vault();
+    let root = dir.path();
+    write(root, "note.md", "# Note\n");
+    fs::create_dir_all(root.join(".helio/plugins")).unwrap();
+    fs::create_dir_all(root.join(".helio/sync")).unwrap();
+    fs::write(root.join(".helio/plugins/grants.json"), "{}").unwrap();
+    fs::write(root.join(".helio/sync/state.loro"), "state").unwrap();
+    fs::write(root.join(".helio/index.sqlite"), "index").unwrap();
+    fs::write(root.join(".helio/index.sqlite-wal"), "wal").unwrap();
+
+    Index::reset(root).unwrap();
+    assert!(!root.join(".helio/index.sqlite").exists());
+    assert!(!root.join(".helio/index.sqlite-wal").exists());
+    assert!(root.join(".helio/plugins/grants.json").is_file());
+    assert!(root.join(".helio/sync/state.loro").is_file());
+
+    // A rebuild still works and sees the note.
+    let mut index = Index::open(root, IndexOptions::default()).unwrap();
+    index.sync(|_| {}).unwrap();
+    assert_eq!(index.note_count().unwrap(), 1);
+}
+
+#[test]
+fn unlinked_mentions_find_text_without_a_link() {
+    let dir = vault();
+    let root = dir.path();
+    write(root, "Alpha.md", "# Alpha\n\nTarget.\n");
+    write(root, "Mention.md", "We discussed Alpha in passing.\n");
+    write(root, "Linked.md", "See [[Alpha]].\n");
+
+    let mut index = open(root);
+    sync(&mut index);
+    let mentions = index.unlinked_mentions("Alpha.md", 20).unwrap();
+    assert_eq!(mentions.len(), 1);
+    assert_eq!(mentions[0].path, "Mention.md");
+}
+
+#[test]
+fn search_can_be_scoped_to_a_folder() {
+    let dir = vault();
+    let root = dir.path();
+    write(root, "Projects/Plan.md", "# Plan\n\nquartzite\n");
+    write(root, "Archive/Plan.md", "# Old plan\n\nquartzite\n");
+    write(root, "Projects/Other.md", "# Other\n\nquartzite\n");
+
+    let mut index = open(root);
+    sync(&mut index);
+    let mut q = SearchQuery::new("quartzite");
+    q.folder = Some("Projects".into());
+    let hits = index.search(&q).unwrap();
+    assert_eq!(hits.len(), 2);
+    assert!(hits.iter().all(|hit| hit.path.starts_with("Projects/")));
+
+    q.folder = Some("Archive/".into());
+    assert_eq!(index.search(&q).unwrap().len(), 1);
+}
+
+#[test]
 fn second_sync_is_a_noop() {
     let dir = vault();
     let root = dir.path();

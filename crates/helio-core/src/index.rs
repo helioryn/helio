@@ -12,6 +12,7 @@ use crate::parse::{self, path_key, ParsedNote};
 use crate::vault::{Vault, VaultConfig, INDEX_DIR};
 use rayon::prelude::*;
 use rusqlite::{params, Connection, OptionalExtension};
+use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -95,6 +96,13 @@ pub struct IndexStats {
     pub headings: u64,
     pub db_bytes: u64,
     pub db_bytes_with_wal: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct HistoryEntry {
+    pub id: String,
+    pub ts_ms: i64,
+    pub size: u64,
 }
 
 #[derive(Debug, Clone)]
@@ -272,14 +280,31 @@ impl Index {
         &self.conn
     }
 
-    /// Deletes `.helio/`. The next `open` rebuilds from Markdown.
+    /// Deletes only the disposable index files. Sync state, plugin grants and
+    /// other user data under `.helio/` must survive a rebuild.
     pub fn reset(root: impl AsRef<Path>) -> Result<()> {
         let dir = root.as_ref().join(INDEX_DIR);
-        match std::fs::remove_dir_all(&dir) {
-            Ok(()) => Ok(()),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(e.into()),
+        let meta = match std::fs::symlink_metadata(&dir) {
+            Ok(meta) => meta,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e.into()),
+        };
+        if meta.file_type().is_symlink() || !meta.is_dir() {
+            return Err(Error::InvalidPath(dir.display().to_string()));
         }
+        for name in [
+            "index.sqlite",
+            "index.sqlite-wal",
+            "index.sqlite-shm",
+            "index.sqlite-journal",
+        ] {
+            match std::fs::remove_file(dir.join(name)) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+        Ok(())
     }
 
     fn migrate(&self) -> Result<()> {
@@ -733,6 +758,13 @@ impl Index {
         if !rel.to_ascii_lowercase().ends_with(".md") {
             return Err(Error::InvalidPath(rel));
         }
+        if let Ok(previous) = std::fs::read(self.vault.root().join(&rel)) {
+            if previous != contents.as_bytes() {
+                if let Err(e) = self.snapshot(&rel, &previous, false) {
+                    eprintln!("helio: could not write history for {rel}: {e}");
+                }
+            }
+        }
         self.vault.write_file(&rel, contents.as_bytes())?;
         self.sync_paths(std::slice::from_ref(&rel))
     }
@@ -773,6 +805,128 @@ impl Index {
             )));
         }
         Ok(rel)
+    }
+
+    /// Lists recent saved versions, newest first.
+    pub fn history(&self, rel: &str) -> Result<Vec<HistoryEntry>> {
+        let rel = crate::vault::sanitize_rel(rel)?;
+        let dir = self.history_dir(&rel);
+        let mut out = Vec::new();
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(out),
+            Err(e) => return Err(e.into()),
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()) != Some("md") {
+                continue;
+            }
+            let Some(id) = path.file_stem().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            if !id.chars().all(|c| c.is_ascii_digit()) {
+                continue;
+            }
+            let Ok(ts) = id.parse::<i64>() else {
+                continue;
+            };
+            let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
+            out.push(HistoryEntry {
+                id: id.to_string(),
+                ts_ms: ts / 1_000_000,
+                size,
+            });
+        }
+        out.sort_by(|a, b| b.id.cmp(&a.id));
+        Ok(out)
+    }
+
+    pub fn read_history(&self, rel: &str, id: &str) -> Result<String> {
+        let rel = crate::vault::sanitize_rel(rel)?;
+        let path = self.history_path(&rel, id)?;
+        let bytes = std::fs::read(path)?;
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    /// Writes a saved version back through the normal save path, which first
+    /// snapshots the current contents so the restore is itself undoable.
+    pub fn restore_history(&mut self, rel: &str, id: &str) -> Result<SyncStats> {
+        let contents = self.read_history(rel, id)?;
+        let rel = crate::vault::sanitize_rel(rel)?;
+        if let Ok(previous) = std::fs::read(self.vault.root().join(&rel)) {
+            if previous != contents.as_bytes() {
+                self.snapshot(&rel, &previous, true)?;
+            }
+        }
+        self.vault.write_file(&rel, contents.as_bytes())?;
+        self.sync_paths(std::slice::from_ref(&rel))
+    }
+
+    fn history_dir(&self, rel: &str) -> PathBuf {
+        self.vault
+            .root()
+            .join(INDEX_DIR)
+            .join("history")
+            .join(history_key(rel))
+    }
+
+    fn history_path(&self, rel: &str, id: &str) -> Result<PathBuf> {
+        if id.is_empty() || id.len() > 40 || !id.chars().all(|c| c.is_ascii_digit()) {
+            return Err(Error::InvalidPath(id.to_string()));
+        }
+        let path = self.history_dir(rel).join(format!("{id}.md"));
+        if !path.is_file() {
+            return Err(Error::InvalidPath(format!(
+                "no saved version {id} for {rel}"
+            )));
+        }
+        Ok(path)
+    }
+
+    fn snapshot(&self, rel: &str, contents: &[u8], force: bool) -> Result<()> {
+        const RETENTION: usize = 100;
+        const MIN_INTERVAL_MS: i64 = 30_000;
+        let dir = self.history_dir(rel);
+        std::fs::create_dir_all(&dir)?;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos() as i64)
+            .unwrap_or(0);
+        let mut ids: Vec<i64> = std::fs::read_dir(&dir)?
+            .filter_map(|entry| entry.ok())
+            .filter_map(|entry| {
+                let path = entry.path();
+                if path.extension().and_then(|e| e.to_str()) != Some("md") {
+                    return None;
+                }
+                path.file_stem()?.to_str()?.parse::<i64>().ok()
+            })
+            .collect();
+        ids.sort_unstable();
+        if !force
+            && ids
+                .last()
+                .map(|last| now - *last < MIN_INTERVAL_MS * 1_000_000)
+                .unwrap_or(false)
+        {
+            return Ok(());
+        }
+        let mut id = now;
+        while dir.join(format!("{id}.md")).exists() {
+            id += 1;
+        }
+        let path = dir.join(format!("{id}.md"));
+        let tmp = dir.join(format!(".{id}.tmp-{}", std::process::id()));
+        std::fs::write(&tmp, contents)?;
+        std::fs::rename(&tmp, &path)?;
+        ids.push(id);
+        ids.sort_unstable();
+        while ids.len() > RETENTION {
+            let oldest = ids.remove(0);
+            let _ = std::fs::remove_file(dir.join(format!("{oldest}.md")));
+        }
+        Ok(())
     }
 
     fn delete_notes(&mut self, deleted: &[ExistingNote]) -> Result<()> {
@@ -908,6 +1062,57 @@ impl Index {
         Ok(self.conn.query_row(&sql, [], |r| r.get::<_, i64>(0))? as u64)
     }
 
+    /// Notes that mention this note's title in text but do not link to it.
+    pub fn unlinked_mentions(&self, path: &str, limit: usize) -> Result<Vec<NoteRow>> {
+        let Some(target) = self.note_by_path(path)? else {
+            return Ok(Vec::new());
+        };
+        let mut escaped = String::with_capacity(target.title.len() + 2);
+        for c in target.title.chars() {
+            if matches!(c, '\\' | '%' | '_') {
+                escaped.push('\\');
+            }
+            escaped.push(c);
+        }
+        let needle = format!("%{escaped}%");
+        let mut stmt = self.conn.prepare(
+            "SELECT n.id, n.path, n.title
+             FROM notes n
+             WHERE n.id != ?1
+               AND (
+                 n.title_lc LIKE ?2 ESCAPE '\\'
+                 OR EXISTS (SELECT 1 FROM note_text t WHERE t.note = n.id AND t.body LIKE ?2 ESCAPE '\\')
+               )
+               AND NOT EXISTS (
+                 SELECT 1 FROM links l
+                 WHERE l.note = n.id
+                   AND (l.dst = ?1 OR l.target_lc = ?3 OR l.target_lc = ?4)
+               )
+             ORDER BY n.title_lc LIMIT ?5",
+        )?;
+        let rows = stmt.query_map(
+            params![
+                target.id,
+                needle,
+                path_key(&target.path),
+                target.title.to_lowercase(),
+                limit.clamp(1, 100) as i64
+            ],
+            |r| {
+                Ok(NoteRow {
+                    id: r.get(0)?,
+                    path: r.get(1)?,
+                    title: r.get(2)?,
+                })
+            },
+        )?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
     /// Notes that link to `path`.
     pub fn backlinks(&self, path: &str) -> Result<Vec<NoteRow>> {
         let mut stmt = self.conn.prepare(
@@ -1004,6 +1209,15 @@ impl Index {
             )
             .optional()?)
     }
+}
+
+fn history_key(rel: &str) -> String {
+    let hash = blake3::hash(rel.as_bytes());
+    let mut out = String::with_capacity(32);
+    for byte in &hash.as_bytes()[..16] {
+        out.push_str(&format!("{byte:02x}"));
+    }
+    out
 }
 
 fn delete_children(tx: &rusqlite::Transaction<'_>, id: i64) -> Result<()> {
