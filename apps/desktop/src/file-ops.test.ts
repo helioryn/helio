@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { LicenseStatus } from "./api";
 
 const mocks = vi.hoisted(() => {
   const notes: Array<{ path: string; title: string }> = [];
@@ -103,6 +104,33 @@ const mocks = vi.hoisted(() => {
       removed: [],
     })),
     systemAccent: vi.fn(async () => null),
+    licenseStatus: vi.fn(async (): Promise<LicenseStatus> => ({
+      valid: true,
+      edition: "pro",
+      id: "lic_test",
+      entitlements: ["split", "unlinked", "saved-searches"],
+      updates_until_ms: null,
+      expires_at_ms: null,
+      error: null,
+    })),
+    activateLicense: vi.fn(async (): Promise<LicenseStatus> => ({
+      valid: true,
+      edition: "pro",
+      id: "lic_test",
+      entitlements: ["split", "unlinked", "saved-searches"],
+      updates_until_ms: null,
+      expires_at_ms: null,
+      error: null,
+    })),
+    deactivateLicense: vi.fn(async (): Promise<LicenseStatus> => ({
+      valid: false,
+      edition: "free",
+      id: null,
+      entitlements: [],
+      updates_until_ms: null,
+      expires_at_ms: null,
+      error: null,
+    })),
     vaultStats: vi.fn(async () => ({
       notes: notes.length,
       links: 0,
@@ -400,6 +428,30 @@ describe("file operations and recovery", () => {
     await vi.waitFor(() =>
       expect(mocks.search).toHaveBeenCalledWith("quartzite", null, "Projects", 40),
     );
+  });
+
+  it("gates split preview when no licence is installed", async () => {
+    mocks.licenseStatus.mockResolvedValueOnce({
+      valid: false,
+      edition: "free",
+      id: null,
+      entitlements: [],
+      updates_until_ms: null,
+      expires_at_ms: null,
+      error: null,
+    });
+    await bootApp();
+    document
+      .querySelector<HTMLButtonElement>('[data-action="toggle-split"]')!
+      .click();
+    await vi.waitFor(() =>
+      expect((document.querySelector(".confirm") as HTMLElement).hidden).toBe(false),
+    );
+    expect(document.querySelector(".confirm")?.textContent).toContain("Helio Pro");
+    expect(document.querySelector(".app")?.classList.contains("split")).toBe(
+      false,
+    );
+    byAction("confirm-accept").click();
   });
 
   it("opens and closes the read-only split preview", async () => {

@@ -45,6 +45,16 @@ export interface DeletedNote {
   trash_id: string;
 }
 
+export interface LicenseStatus {
+  valid: boolean;
+  edition: string;
+  id: string | null;
+  entitlements: string[];
+  updates_until_ms: number | null;
+  expires_at_ms: number | null;
+  error: string | null;
+}
+
 export interface BackupReport {
   root: string;
   files: number;
@@ -222,6 +232,10 @@ export const api = {
   syncExternal: (paths: string[]) => invoke<SyncOutcome>("sync_external", { paths }),
   vaultStats: () => invoke<Stats>("vault_stats"),
   systemAccent: () => invoke<string | null>("system_accent_color"),
+  licenseStatus: () => invoke<LicenseStatus>("license_status"),
+  activateLicense: (token: string) =>
+    invoke<LicenseStatus>("activate_license", { token }),
+  deactivateLicense: () => invoke<LicenseStatus>("deactivate_license"),
   onIndexProgress: (cb: (p: IndexProgress) => void): Promise<UnlistenFn> =>
     listen<IndexProgress>("index-progress", (event) => cb(event.payload)),
   onVaultChanged: (cb: (paths: string[]) => void): Promise<UnlistenFn> =>
