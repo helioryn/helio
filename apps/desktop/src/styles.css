@@ -370,9 +370,93 @@ html[data-os="mac"] .titlebar-drag {
   gap: 1px;
 }
 
-.sidebar-foot .foot-actions {
+.vault-tools {
   display: flex;
+  align-items: center;
   gap: 2px;
+}
+.vault-switch {
+  color: var(--muted);
+}
+.vault-settings {
+  width: 25px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.sidebar-actions {
+  display: flex;
+  gap: 6px;
+  padding: 9px 12px 8px;
+}
+.new-note-action,
+.capture-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.new-note-action {
+  flex: 1;
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow: 0 3px 10px var(--accent-soft);
+}
+.new-note-action:hover {
+  filter: brightness(1.06);
+}
+.capture-action {
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+  color: var(--fg-dim);
+}
+.capture-action:hover {
+  border-color: var(--accent);
+  color: var(--fg);
+}
+.action-glyph {
+  font-size: 14px;
+  line-height: 1;
+}
+
+.list-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 16px 6px;
+}
+.list-head-title {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.list-head-count {
+  font-size: 10.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  margin-left: auto;
+}
+.list-head-add {
+  width: 18px;
+  height: 18px;
+  margin-left: 2px;
+  border-radius: 4px;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1;
+}
+.list-head-add:hover {
+  background: var(--bg-hover);
+  color: var(--fg);
 }
 
 .folder-row {
@@ -543,16 +627,6 @@ html[data-os="mac"] .titlebar-drag {
   color: var(--accent);
   border-radius: 2px;
   padding: 0 1px;
-}
-
-.sidebar-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 9px 14px;
-  border-top: 1px solid var(--border-soft);
-  color: var(--muted);
-  font-size: 11px;
 }
 
 /* ---------------------------------------------------------------- editor */

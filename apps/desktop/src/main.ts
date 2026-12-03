@@ -88,6 +88,7 @@ interface Shell {
   list: HTMLElement;
   results: HTMLElement;
   sidebarStatus: HTMLElement;
+  listHeadTitle: HTMLElement;
   title: HTMLElement;
   path: HTMLElement;
   words: HTMLElement;
@@ -470,26 +471,33 @@ function shellTemplate(): string {
     <aside class="sidebar">
       <div class="vault-head">
         <div class="vault-title"><span class="dot"></span><span data-ref="vaultName"></span></div>
-        <button class="ghost-btn" data-action="pick-vault">Switch</button>
+        <div class="vault-tools">
+          <button class="ghost-btn vault-switch" data-action="pick-vault">Switch</button>
+          <button class="ghost-btn vault-settings" data-action="settings" title="Settings (⌘,)" aria-label="Settings">⚙</button>
+        </div>
       </div>
       <div class="search-wrap">
         <input data-ref="search" class="search" type="text" placeholder="Search notes…" spellcheck="false" />
         <kbd>⌘⇧F</kbd>
+      </div>
+      <div class="sidebar-actions">
+        <button class="new-note-action" data-action="new-note" title="New note (⌘N)">
+          <span class="action-glyph">＋</span><span>New note</span>
+        </button>
+        <button class="capture-action" data-action="quick-capture" title="Quick capture (⌘⇧C)">
+          <span class="action-glyph">✎</span><span>Capture</span>
+        </button>
+      </div>
+      <div class="list-head">
+        <span class="list-head-title" data-ref="listHeadTitle">Library</span>
+        <span class="list-head-count" data-ref="sidebarStatus"></span>
+        <button class="list-head-add" data-action="new-folder" title="New folder (⌘⇧N)" aria-label="New folder">＋</button>
       </div>
       <div class="scroll">
         <div class="quick-section" data-ref="pinned"></div>
         <div class="quick-section" data-ref="recent"></div>
         <div class="results" data-ref="results"></div>
         <div class="note-list" data-ref="list"></div>
-      </div>
-      <div class="sidebar-foot">
-        <span data-ref="sidebarStatus"></span>
-        <div class="foot-actions">
-          <button class="ghost-btn" data-action="new-folder" title="New folder">Folder</button>
-          <button class="ghost-btn" data-action="new-note">New note</button>
-          <button class="ghost-btn" data-action="quick-capture" title="Quick capture (⌘⇧C)">Capture</button>
-          <button class="ghost-btn" data-action="settings" title="Settings (⌘,)">⚙</button>
-        </div>
       </div>
     </aside>
 
@@ -696,6 +704,7 @@ function renderShell(): void {
     list: ref(root, "list"),
     results: ref(root, "results"),
     sidebarStatus: ref(root, "sidebarStatus"),
+    listHeadTitle: ref(root, "listHeadTitle"),
     title: ref(root, "title"),
     path: ref(root, "path"),
     words: ref(root, "words"),
@@ -1075,6 +1084,7 @@ function renderList(): void {
     shell.list.replaceChildren(
       ...filtered.slice(0, 300).map((n) => noteButton(n, 0, true)),
     );
+    shell.listHeadTitle.textContent = "Results";
     shell.sidebarStatus.textContent = `${formatNumber(filtered.length)} match${
       filtered.length === 1 ? "" : "es"
     }`;
@@ -1091,6 +1101,7 @@ function renderList(): void {
     nodes.push(h("div", "rail-empty", "No notes yet. Press ⌘N to start one."));
   }
   shell.list.replaceChildren(...nodes);
+  shell.listHeadTitle.textContent = "Library";
   shell.sidebarStatus.textContent = `${formatNumber(notes.length)} notes`;
 }
 
