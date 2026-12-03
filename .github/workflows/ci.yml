@@ -116,7 +116,7 @@ jobs:
         run: ./target/release/helio-bench suite --vault bench/vaults/50k --repeat 5 --json bench/out/50k-suite.json
       - name: Upload reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: bench-50k
           path: bench/out/
